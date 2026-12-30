@@ -1,0 +1,83 @@
+import { useState } from 'react';
+import { api } from '../lib/api.js';
+import { balanceAt, format, formatDay, parseAmount, today } from '../lib/money.js';
+import { Amount, Empty, Field, Form, Input } from '../components/ui.jsx';
+import { walletOptions } from '../components/forms.jsx';
+
+export default function Review({ ctx }) {
+  const { wallets, operations, checks } = ctx.data;
+  const [date, setDate] = useState(today());
+  const [values, setValues] = useState({});
+  const ordered = walletOptions(wallets).map(([id]) => wallets.find((w) => w.id === id));
+  const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
+
+  if (!ordered.length)
+    return <Empty title="Rien à pointer">Créez d’abord vos comptes.</Empty>;
+
+  const submit = () =>
+    ctx.act(async () => {
+      const entries = Object.entries(values)
+        .filter(([, v]) => v.trim() !== '')
+        .map(([wallet_id, v]) => {
+          const balance = parseAmount(v);
+          if (Number.isNaN(balance)) throw new Error(`Montant invalide pour ${byId[wallet_id].name}.`);
+          return { wallet_id, balance };
+        });
+      if (!entries.length) throw new Error('Saisissez au moins un solde.');
+      await api('POST', '/checks', { checked_on: date, entries });
+    }, () => setValues({}));
+
+  return (
+    <>
+      <p className="lead">
+        Chaque fin de semaine, recopiez le solde affiché par votre banque. S’il diffère du solde calculé, un ajustement est ajouté
+        pour que tout reste juste. Laissez vide un compte que vous ne vérifiez pas.
+      </p>
+      <section className="card">
+        <Form onSubmit={submit} submit="Enregistrer le pointage">
+          <Field label="Date du pointage"><Input type="date" value={date} onChange={setDate} max={today()} required /></Field>
+          {ordered.map((w) => {
+            const computed = balanceAt(w, operations, date);
+            const typed = parseAmount(values[w.id] ?? '');
+            const gap = Number.isNaN(typed) ? null : Math.round((typed - computed) * 100) / 100;
+            const last = checks.find((c) => c.wallet_id === w.id);
+            return (
+              <div className={`review ${w.parent_id ? 'child' : ''}`} key={w.id}>
+                <div className="grow">
+                  <strong>{w.name}</strong>
+                  <small>Calculé : <span className="num">{format(computed, w.currency)}</span></small>
+                  <small>{last ? `Dernier pointage : ${formatDay(last.checked_on)}` : 'Jamais pointé'}</small>
+                </div>
+                <div>
+                  <Amount aria-label={`Solde réel de ${w.name}`} signed value={values[w.id] ?? ''} onChange={(v) => setValues((s) => ({ ...s, [w.id]: v }))} placeholder="Solde réel" />
+                  {gap !== null && (
+                    <small className={gap === 0 ? 'pos' : 'neg'}>{gap === 0 ? 'Juste' : `Écart ${format(gap, w.currency, { sign: true })}`}</small>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </Form>
+      </section>
+
+      {checks.length > 0 && (
+        <section className="card">
+          <h2>Historique</h2>
+          <table>
+            <thead><tr><th>Date</th><th>Compte</th><th>Solde</th><th>Écart</th></tr></thead>
+            <tbody>
+              {checks.slice(0, 60).map((c) => (
+                <tr key={c.id}>
+                  <td>{formatDay(c.checked_on, { day: 'numeric', month: 'short' })}</td>
+                  <td>{byId[c.wallet_id]?.name}</td>
+                  <td className="num">{format(c.balance, byId[c.wallet_id]?.currency)}</td>
+                  <td className="num">{format(c.gap, byId[c.wallet_id]?.currency, { sign: true })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+    </>
+  );
+}

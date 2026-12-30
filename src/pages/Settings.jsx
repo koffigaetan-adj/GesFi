@@ -1,0 +1,161 @@
+import { useState } from 'react';
+import QRCode from 'qrcode';
+import { api } from '../lib/api.js';
+import { authClient, must } from '../lib/auth.js';
+import { applyTheme, getTheme } from '../lib/theme.js';
+import { download, parseAmount, today } from '../lib/money.js';
+import { Amount, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
+
+export default function Settings({ ctx }) {
+  const { settings } = ctx.data;
+  const [rate, setRate] = useState(String(settings.xof_per_eur).replace('.', ','));
+  const [currency, setCurrency] = useState(settings.display_currency);
+  const [theme, setTheme] = useState(getTheme);
+  const [dialog, setDialog] = useState(null);
+  const twoFactor = !!ctx.user.twoFactorEnabled;
+
+  const save = () =>
+    ctx.act(async () => {
+      const xof_per_eur = parseAmount(rate);
+      if (!(xof_per_eur > 0)) throw new Error('Taux invalide.');
+      await api('PUT', '/settings', { xof_per_eur, display_currency: currency });
+    });
+
+  return (
+    <>
+      <section className="card">
+        <h2>Affichage</h2>
+        <div className="field"><span>Thème</span>
+          <Segmented label="Thème" value={theme} onChange={(t) => { setTheme(t); applyTheme(t); }} options={[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']]} />
+        </div>
+        <Form onSubmit={save} submit="Enregistrer">
+          <Field label="Devise des totaux"><Select value={currency} onChange={setCurrency} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+          <Field label="1 € en francs CFA" hint="Parité officielle : 655,957"><Amount value={rate} onChange={setRate} inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" /></Field>
+        </Form>
+      </section>
+
+      <section className="card">
+        <h2>Sécurité</h2>
+        <p className="hint">{ctx.user.email}</p>
+        <div className="stack">
+          <button className="btn btn-quiet" onClick={() => setDialog('2fa')}>Double authentification : {twoFactor ? 'activée' : 'désactivée'}</button>
+          <button className="btn btn-quiet" onClick={() => setDialog('password')}>Changer le mot de passe</button>
+          <button className="btn btn-quiet" onClick={() => must(authClient.revokeOtherSessions()).then(() => ctx.notify('Autres appareils déconnectés')).catch(ctx.fail)}>Déconnecter mes autres appareils</button>
+          <button className="btn btn-quiet" onClick={() => authClient.signOut().then(() => ctx.go('/'))}>Se déconnecter</button>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Mes données</h2>
+        <div className="stack">
+          <button className="btn btn-quiet" onClick={() => download(`gesfi-sauvegarde-${today()}.json`, JSON.stringify(ctx.data, null, 2), 'application/json')}>Télécharger une copie (JSON)</button>
+          <button className="btn btn-quiet-danger" onClick={() => setDialog('wipe')}>Effacer toutes mes données</button>
+          <button className="btn btn-quiet-danger" onClick={() => setDialog('delete')}>Supprimer mon compte</button>
+        </div>
+      </section>
+
+      {dialog === '2fa' && <TwoFactor enabled={twoFactor} ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog === 'password' && <Password ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog === 'wipe' && <Wipe ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteAccount ctx={ctx} onClose={() => setDialog(null)} />}
+    </>
+  );
+}
+
+function TwoFactor({ enabled, ctx, onClose }) {
+  const [password, setPassword] = useState('');
+  const [setup, setSetup] = useState(null);
+  const [code, setCode] = useState('');
+  // Figé à l'ouverture : la session change pendant la configuration.
+  const [wasEnabled] = useState(enabled);
+  const passwordField = (
+    <Field label="Votre mot de passe"><Input type="password" value={password} onChange={setPassword} autoComplete="current-password" required /></Field>
+  );
+
+  const start = async () => {
+    const data = await must(authClient.twoFactor.enable({ password }));
+    setSetup({ ...data, qr: await QRCode.toDataURL(data.totpURI, { margin: 1, width: 220 }) });
+  };
+  const verify = async () => {
+    await must(authClient.twoFactor.verifyTotp({ code: code.replace(/\s/g, '') }));
+    ctx.notify('Double authentification activée');
+    onClose();
+  };
+  const disable = async () => {
+    await must(authClient.twoFactor.disable({ password }));
+    ctx.notify('Double authentification désactivée');
+    onClose();
+  };
+
+  return (
+    <Sheet title="Double authentification" onClose={onClose}>
+      {wasEnabled ? (
+        <Form onSubmit={disable} submit="Désactiver" danger>{passwordField}</Form>
+      ) : !setup ? (
+        <Form onSubmit={start} submit="Continuer">
+          <p>En plus du mot de passe, un code à 6 chiffres sera demandé. Il faut une application comme Google Authenticator, Microsoft Authenticator ou 2FAS.</p>
+          {passwordField}
+        </Form>
+      ) : (
+        <Form onSubmit={verify} submit="Activer">
+          <p>1. Scannez ce code avec votre application.</p>
+          <img className="qr" src={setup.qr} alt="QR code de configuration" />
+          <p className="hint">Sur ce téléphone ? <a href={setup.totpURI}>Ouvrir dans l’application</a></p>
+          <p>2. Notez ces codes de secours en lieu sûr : ils ne seront plus affichés. Chacun sert une fois.</p>
+          <pre className="codes">{setup.backupCodes.join('\n')}</pre>
+          <button type="button" className="btn btn-quiet" onClick={() => download('gesfi-codes-de-secours.txt', setup.backupCodes.join('\n'), 'text/plain')}>Télécharger les codes</button>
+          <Field label="3. Saisissez le code affiché par l’application">
+            <Input className="num" value={code} onChange={setCode} inputMode="numeric" autoComplete="one-time-code" required />
+          </Field>
+        </Form>
+      )}
+    </Sheet>
+  );
+}
+
+function Password({ ctx, onClose }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const change = async () => {
+    await must(authClient.changePassword({ currentPassword: current, newPassword: next, revokeOtherSessions: true }));
+    ctx.notify('Mot de passe modifié');
+    onClose();
+  };
+  return (
+    <Sheet title="Changer le mot de passe" onClose={onClose}>
+      <Form onSubmit={change} submit="Modifier">
+        <Field label="Mot de passe actuel"><Input type="password" value={current} onChange={setCurrent} autoComplete="current-password" required /></Field>
+        <Field label="Nouveau mot de passe" hint="10 caractères minimum"><Input type="password" value={next} onChange={setNext} autoComplete="new-password" minLength={10} required /></Field>
+      </Form>
+    </Sheet>
+  );
+}
+
+function Wipe({ ctx, onClose }) {
+  const [word, setWord] = useState('');
+  const wipe = () => ctx.act(() => api('POST', '/wipe', { confirm: word.trim().toUpperCase() }), onClose);
+  return (
+    <Sheet title="Effacer toutes mes données" onClose={onClose}>
+      <Form onSubmit={wipe} submit="Tout effacer" danger>
+        <p>Comptes, opérations, dettes et pointages seront supprimés définitivement. Votre connexion reste.</p>
+        <Field label="Tapez EFFACER pour confirmer"><Input value={word} onChange={setWord} required pattern="[Ee][Ff][Ff][Aa][Cc][Ee][Rr]" autoComplete="off" /></Field>
+      </Form>
+    </Sheet>
+  );
+}
+
+function DeleteAccount({ ctx, onClose }) {
+  const [password, setPassword] = useState('');
+  const remove = async () => {
+    await must(authClient.deleteUser({ password }));
+    location.assign('/');
+  };
+  return (
+    <Sheet title="Supprimer mon compte" onClose={onClose}>
+      <Form onSubmit={remove} submit="Supprimer définitivement" danger>
+        <p>Votre compte et toutes vos données seront supprimés. C’est irréversible.</p>
+        <Field label="Votre mot de passe"><Input type="password" value={password} onChange={setPassword} autoComplete="current-password" required /></Field>
+      </Form>
+    </Sheet>
+  );
+}

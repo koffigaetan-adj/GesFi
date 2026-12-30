@@ -1,0 +1,94 @@
+import { useState } from 'react';
+import { Check, Pencil, Plus, Undo2 } from 'lucide-react';
+import { api } from '../lib/api.js';
+import { convert, format, formatDay, today } from '../lib/money.js';
+import { ConfirmButton, Empty, Segmented } from '../components/ui.jsx';
+import { DebtForm, InstallmentForm, PayForm } from '../components/forms.jsx';
+
+export default function Debts({ ctx }) {
+  const { debts, installments, operations, wallets, settings } = ctx.data;
+  const [view, setView] = useState('open');
+  const [dialog, setDialog] = useState(null);
+  const close = () => setDialog(null);
+
+  const rows = debts.map((debt) => {
+    const list = installments.filter((i) => i.debt_id === debt.id);
+    const sum = (l) => l.reduce((s, i) => s + i.amount, 0);
+    const total = sum(list);
+    const paid = sum(list.filter((i) => i.operation_id));
+    const next = list.find((i) => !i.operation_id);
+    return { debt, list, total, paid, next, done: !next && list.length > 0 };
+  });
+  const shown = rows
+    .filter((r) => (view === 'done' ? r.done : !r.done))
+    .sort((a, b) => (a.next?.due_date || '9').localeCompare(b.next?.due_date || '9'));
+  const main = settings.display_currency;
+  const remaining = rows.reduce((s, r) => s + convert(r.total - r.paid, r.debt.currency, main, settings.xof_per_eur), 0);
+  const paidFrom = (inst) => {
+    const op = operations.find((o) => o.id === inst.operation_id);
+    return op && `Payé le ${formatDay(op.occurred_on)} · ${wallets.find((w) => w.id === op.wallet_id)?.name}`;
+  };
+
+  return (
+    <>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={() => setDialog({ type: 'debt' })}><Plus size={18} />Ajouter une dette</button>
+        <Segmented label="Filtre" value={view} onChange={setView} options={[['open', 'En cours'], ['done', 'Soldées']]} />
+      </div>
+      <p className="hint">Reste à payer : <strong className="num">{format(remaining, main)}</strong></p>
+
+      {!shown.length && (
+        <Empty title={view === 'open' ? 'Aucune dette en cours' : 'Aucune dette soldée'}>
+          Ajoutez une dette avec ses échéances. Chaque paiement est déduit du compte que vous choisissez.
+        </Empty>
+      )}
+
+      {shown.map(({ debt, list, total, paid }) => (
+        <section className="card" key={debt.id}>
+          <div className="card-head">
+            <div>
+              <h2>{debt.label}</h2>
+              <p className="hint">{[debt.creditor, debt.note].filter(Boolean).join(' · ')}</p>
+            </div>
+            <button className="icon-btn" aria-label={`Modifier ${debt.label}`} onClick={() => setDialog({ type: 'debt', debt })}><Pencil size={17} /></button>
+          </div>
+          <progress max={total || 1} value={paid} />
+          <p className="hint num">{format(paid, debt.currency)} réglés sur {format(total, debt.currency)}</p>
+          <ul className="list">
+            {list.map((i) => {
+              const late = !i.operation_id && i.due_date < today();
+              return (
+                <li key={i.id} className="inst">
+                  <span className="grow">
+                    <strong className="num">{format(i.amount, debt.currency)}</strong>
+                    <small className={late ? 'late' : ''}>
+                      {i.operation_id ? paidFrom(i) : `${late ? 'En retard · ' : ''}${formatDay(i.due_date)}`}
+                    </small>
+                  </span>
+                  {i.operation_id ? (
+                    <ConfirmButton className="btn btn-quiet" onConfirm={() => ctx.act(() => api('POST', `/installments/${i.id}/unpay`)).catch(ctx.fail)}>
+                      <Undo2 size={16} />Annuler
+                    </ConfirmButton>
+                  ) : (
+                    <>
+                      <button className="icon-btn" aria-label="Modifier l’échéance" onClick={() => setDialog({ type: 'inst', debt, installment: i })}><Pencil size={16} /></button>
+                      <button className="btn btn-primary" onClick={() => setDialog({ type: 'pay', debt, installment: i })}><Check size={16} />Régler</button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="danger-row">
+            <button className="btn btn-quiet" onClick={() => setDialog({ type: 'inst', debt })}><Plus size={16} />Échéance</button>
+            <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/debts/${debt.id}`)).catch(ctx.fail)}>Supprimer la dette</ConfirmButton>
+          </div>
+        </section>
+      ))}
+
+      {dialog?.type === 'debt' && <DebtForm debt={dialog.debt} ctx={ctx} onClose={close} />}
+      {dialog?.type === 'inst' && <InstallmentForm {...dialog} ctx={ctx} onClose={close} />}
+      {dialog?.type === 'pay' && <PayForm {...dialog} ctx={ctx} onClose={close} />}
+    </>
+  );
+}

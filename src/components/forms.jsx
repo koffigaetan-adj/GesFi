@@ -1,0 +1,297 @@
+import { useState } from 'react';
+import { api } from '../lib/api.js';
+import { COUNTRIES, KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay } from '../lib/money.js';
+import { Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
+
+const str = (n) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
+const need = (text, message = 'Montant invalide.') => {
+  const n = parseAmount(text);
+  if (Number.isNaN(n)) throw new Error(message);
+  return n;
+};
+
+/** Options de compte, sous-comptes indentés sous leur parent. */
+export function walletOptions(wallets, keep = []) {
+  const visible = wallets.filter((w) => !w.archived || keep.includes(w.id));
+  const roots = visible.filter((w) => !w.parent_id || !visible.some((p) => p.id === w.parent_id));
+  return roots.flatMap((r) => [
+    [r.id, `${r.name} · ${r.currency === 'XOF' ? 'FCFA' : '€'}`],
+    ...visible.filter((w) => w.parent_id === r.id).map((w) => [w.id, `   ↳ ${w.name} (${r.name})`]),
+  ]);
+}
+
+export function WalletForm({ wallet, parent, onClose, ctx }) {
+  const [f, set] = useState(() => ({
+    name: wallet?.name || '',
+    country: wallet?.country || parent?.country || 'FR',
+    currency: wallet?.currency || parent?.currency || 'EUR',
+    kind: wallet?.kind || (parent ? 'savings' : 'current'),
+    initial_balance: str(wallet?.initial_balance ?? 0),
+    goal: str(wallet?.goal),
+  }));
+  const up = (key) => (value) =>
+    set((s) => ({ ...s, [key]: value, ...(key === 'country' && !wallet ? { currency: value === 'TG' ? 'XOF' : 'EUR' } : {}) }));
+
+  const save = (archived = wallet?.archived ?? false) =>
+    ctx.act(async () => {
+      const payload = {
+        name: f.name,
+        country: f.country,
+        kind: f.kind,
+        initial_balance: need(f.initial_balance || '0'),
+        goal: f.kind === 'savings' && f.goal ? need(f.goal, 'Objectif invalide.') : null,
+      };
+      if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, archived });
+      else await api('POST', '/wallets', { ...payload, currency: f.currency, parent_id: parent?.id ?? null });
+    }, onClose);
+
+  return (
+    <Sheet title={wallet ? 'Modifier le compte' : parent ? `Sous-compte de ${parent.name}` : 'Nouveau compte'} onClose={onClose}>
+      <Form onSubmit={() => save()} submit="Enregistrer">
+        <Field label="Nom"><Input value={f.name} onChange={up('name')} required maxLength={60} autoFocus /></Field>
+        <div className="row">
+          <Field label="Pays"><Select value={f.country} onChange={up('country')} options={Object.entries(COUNTRIES)} /></Field>
+          <Field label="Devise" hint={wallet ? 'Non modifiable' : null}>
+            <Select value={f.currency} onChange={up('currency')} disabled={!!wallet} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} />
+          </Field>
+        </div>
+        <Field label="Type"><Select value={f.kind} onChange={up('kind')} options={Object.entries(KINDS)} /></Field>
+        <Field label="Solde de départ" hint="Ce qu’il y a sur le compte avant vos premières opérations.">
+          <Amount value={f.initial_balance} onChange={up('initial_balance')} signed />
+        </Field>
+        {f.kind === 'savings' && <Field label="Objectif d’épargne (facultatif)"><Amount value={f.goal} onChange={up('goal')} /></Field>}
+      </Form>
+      {wallet && (
+        <div className="danger-row">
+          <button type="button" className="btn btn-quiet" onClick={() => save(!wallet.archived).catch(ctx.fail)}>
+            {wallet.archived ? 'Réactiver' : 'Archiver'}
+          </button>
+          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/wallets/${wallet.id}`), onClose).catch(ctx.fail)}>Supprimer</ConfirmButton>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+export function OperationForm({ operation, preset, onClose, ctx }) {
+  const { wallets } = ctx.data;
+  const first = walletOptions(wallets)[0]?.[0] || '';
+  const [f, set] = useState(() => ({
+    kind: operation?.kind || preset?.kind || 'expense',
+    wallet_id: operation?.wallet_id || preset?.wallet_id || first,
+    to_wallet_id: operation?.to_wallet_id || preset?.to_wallet_id || '',
+    amount: str(operation?.amount),
+    to_amount: str(operation?.to_amount),
+    category: operation?.category || '',
+    label: operation?.label || '',
+    occurred_on: operation?.occurred_on || today(),
+  }));
+  const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));
+  const from = wallets.find((w) => w.id === f.wallet_id);
+  const to = wallets.find((w) => w.id === f.to_wallet_id);
+  const transfer = f.kind === 'transfer';
+  const cross = transfer && to && from && to.currency !== from.currency;
+  const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const unit = (w) => (w?.currency === 'XOF' ? 'FCFA' : '€');
+  const keep = [operation?.wallet_id, operation?.to_wallet_id];
+
+  if (!first)
+    return (
+      <Sheet title="Nouvelle opération" onClose={onClose}>
+        <p>Créez d’abord un compte : chaque entrée ou sortie est rattachée à un compte.</p>
+        <button className="btn btn-primary" onClick={() => { onClose(); ctx.go('/comptes'); }}>Aller aux comptes</button>
+      </Sheet>
+    );
+
+  const save = () =>
+    ctx.act(async () => {
+      const amount = need(f.amount);
+      // Montant reçu : converti au taux des réglages tant qu'il n'est pas saisi à la main.
+      const to_amount = !transfer ? null : cross ? need(f.to_amount || str(suggest()), 'Montant reçu invalide.') : amount;
+      const payload = {
+        ...f,
+        amount,
+        to_amount,
+        to_wallet_id: transfer ? f.to_wallet_id || null : null,
+        category: transfer ? '' : f.category || categories[0],
+      };
+      await api(operation ? 'PUT' : 'POST', operation ? `/operations/${operation.id}` : '/operations', payload);
+    }, onClose);
+
+  function suggest() {
+    const amount = parseAmount(f.amount);
+    if (!cross || Number.isNaN(amount)) return '';
+    const rate = ctx.data.settings.xof_per_eur;
+    return Math.round((from.currency === 'EUR' ? amount * rate : amount / rate) * 100) / 100;
+  }
+
+  return (
+    <Sheet title={operation ? 'Modifier l’opération' : 'Nouvelle opération'} onClose={onClose}>
+      <Form onSubmit={save} submit="Enregistrer">
+        <Segmented label="Type" value={f.kind} onChange={up('kind')} options={[['expense', 'Sortie'], ['income', 'Entrée'], ['transfer', 'Virement']]} />
+        <Field label={`Montant (${unit(from)})`}><Amount value={f.amount} onChange={up('amount')} required autoFocus /></Field>
+        <Field label={transfer ? 'Depuis' : f.kind === 'income' ? 'Reçu sur' : 'Payé avec'}>
+          <Select value={f.wallet_id} onChange={up('wallet_id')} options={walletOptions(wallets, keep)} />
+        </Field>
+        {transfer && (
+          <Field label="Vers" hint="Un virement vers un compte épargne compte comme une mise de côté.">
+            <Select value={f.to_wallet_id} onChange={up('to_wallet_id')} required options={[['', 'Choisir…'], ...walletOptions(wallets, keep).filter(([v]) => v !== f.wallet_id)]} />
+          </Field>
+        )}
+        {cross && (
+          <Field label={`Montant reçu (${unit(to)})`} hint="Frais et taux réel compris. Vide : conversion au taux des réglages.">
+            <Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggest()) || '0,00'} />
+          </Field>
+        )}
+        {!transfer && (
+          <Field label="Catégorie"><Select value={f.category || categories[0]} onChange={up('category')} options={categories.map((c) => [c, c])} /></Field>
+        )}
+        <div className="row">
+          <Field label="Libellé (facultatif)"><Input value={f.label} onChange={up('label')} maxLength={120} /></Field>
+          <Field label="Date"><Input type="date" value={f.occurred_on} onChange={up('occurred_on')} max={today()} required /></Field>
+        </div>
+      </Form>
+      {operation && (
+        <div className="danger-row">
+          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/operations/${operation.id}`), onClose).catch(ctx.fail)}>Supprimer l’opération</ConfirmButton>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+export function DebtForm({ debt, onClose, ctx }) {
+  const [f, set] = useState({
+    label: debt?.label || '', creditor: debt?.creditor || '', note: debt?.note || '', currency: debt?.currency || 'EUR',
+    amount: '', mode: 'total', count: '1', first: today(),
+  });
+  const up = (key) => (value) => set((s) => ({ ...s, [key]: value }));
+  const count = Math.max(1, Math.min(120, Number.parseInt(f.count, 10) || 1));
+
+  const schedule = () => {
+    const amount = parseAmount(f.amount);
+    if (Number.isNaN(amount) || amount <= 0 || !f.first) return [];
+    const cents = Math.round(amount * 100);
+    const unit = f.currency === 'XOF' ? 100 : 1; // pas de centimes en FCFA
+    const each = f.mode === 'total' ? Math.floor(cents / count / unit) * unit : cents;
+    return Array.from({ length: count }, (_, i) => ({
+      due_date: addMonths(f.first, i),
+      // la dernière échéance absorbe l'arrondi
+      amount: (f.mode === 'total' && i === count - 1 ? cents - each * (count - 1) : each) / 100,
+    }));
+  };
+  const plan = debt ? [] : schedule();
+
+  const save = () =>
+    ctx.act(async () => {
+      const base = { label: f.label, creditor: f.creditor, note: f.note };
+      if (debt) return api('PUT', `/debts/${debt.id}`, base);
+      if (!plan.length || plan.some((p) => p.amount <= 0)) throw new Error('Montant invalide.');
+      return api('POST', '/debts', { ...base, currency: f.currency, installments: plan });
+    }, onClose);
+
+  return (
+    <Sheet title={debt ? 'Modifier la dette' : 'Nouvelle dette'} onClose={onClose}>
+      <Form onSubmit={save} submit="Enregistrer">
+        <Field label="Intitulé"><Input value={f.label} onChange={up('label')} required maxLength={120} autoFocus /></Field>
+        <Field label="À qui ? (facultatif)"><Input value={f.creditor} onChange={up('creditor')} maxLength={60} /></Field>
+        {!debt && (
+          <>
+            <Segmented label="Saisie du montant" value={f.mode} onChange={up('mode')} options={[['total', 'Montant total'], ['each', 'Par échéance']]} />
+            <div className="row">
+              <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
+              <Field label="Devise"><Select value={f.currency} onChange={up('currency')} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+            </div>
+            <div className="row">
+              <Field label="Nombre d’échéances"><Input type="number" min="1" max="120" value={f.count} onChange={up('count')} required /></Field>
+              <Field label="Première échéance"><Input type="date" value={f.first} onChange={up('first')} required /></Field>
+            </div>
+            {plan.length > 0 && (
+              <p className="hint">
+                {plan.length} × {format(plan[0].amount, f.currency)}
+                {plan.length > 1 && `, une par mois jusqu’au ${formatDay(plan.at(-1).due_date)}`}
+              </p>
+            )}
+          </>
+        )}
+        <Field label="Note (facultatif)"><textarea value={f.note} onChange={(e) => up('note')(e.target.value)} maxLength={500} rows={2} /></Field>
+      </Form>
+    </Sheet>
+  );
+}
+
+export function InstallmentForm({ installment, debt, onClose, ctx }) {
+  const [amount, setAmount] = useState(str(installment?.amount));
+  const [due, setDue] = useState(installment?.due_date || today());
+  const save = () =>
+    ctx.act(() => {
+      const payload = { due_date: due, amount: need(amount) };
+      return installment
+        ? api('PUT', `/installments/${installment.id}`, payload)
+        : api('POST', `/debts/${debt.id}/installments`, payload);
+    }, onClose);
+  return (
+    <Sheet title={installment ? 'Modifier l’échéance' : 'Ajouter une échéance'} onClose={onClose}>
+      <Form onSubmit={save} submit="Enregistrer">
+        <div className="row">
+          <Field label="Montant"><Amount value={amount} onChange={setAmount} required autoFocus /></Field>
+          <Field label="Date"><Input type="date" value={due} onChange={setDue} required /></Field>
+        </div>
+      </Form>
+      {installment && (
+        <div className="danger-row">
+          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/installments/${installment.id}`), onClose).catch(ctx.fail)}>Supprimer l’échéance</ConfirmButton>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+export function PayForm({ installment, debt, onClose, ctx }) {
+  const { wallets, settings } = ctx.data;
+  const options = walletOptions(wallets);
+  const preferred = wallets.find((w) => !w.archived && w.currency === debt.currency)?.id;
+  const [walletId, setWallet] = useState(preferred || options[0]?.[0] || '');
+  const [settled, setSettled] = useState(str(installment.amount));
+  const [debited, setDebited] = useState('');
+  const [paidOn, setPaidOn] = useState(today());
+  const wallet = wallets.find((w) => w.id === walletId);
+  const cross = wallet && wallet.currency !== debt.currency;
+  const n = parseAmount(settled);
+  const suggestion = cross && !Number.isNaN(n)
+    ? Math.round((debt.currency === 'EUR' ? n * settings.xof_per_eur : n / settings.xof_per_eur) * 100) / 100
+    : '';
+
+  const pay = () =>
+    ctx.act(
+      () =>
+        api('POST', `/installments/${installment.id}/pay`, {
+          wallet_id: walletId,
+          paid_on: paidOn,
+          settled: need(settled),
+          debited: cross ? need(debited || str(suggestion)) : null,
+        }),
+      onClose,
+    );
+
+  return (
+    <Sheet title={`Régler : ${debt.label}`} onClose={onClose}>
+      {!options.length ? (
+        <p>Créez d’abord un compte pour indiquer d’où part l’argent.</p>
+      ) : (
+        <Form onSubmit={pay} submit="Confirmer le paiement">
+          <Field label="Depuis quel compte ?"><Select value={walletId} onChange={setWallet} options={options} /></Field>
+          <Field label={`Montant réglé (${debt.currency === 'XOF' ? 'FCFA' : '€'})`} hint="Moins que l’échéance : le reste reste à payer.">
+            <Amount value={settled} onChange={setSettled} required />
+          </Field>
+          {cross && (
+            <Field label={`Montant débité du compte (${wallet.currency === 'XOF' ? 'FCFA' : '€'})`}>
+              <Amount value={debited} onChange={setDebited} placeholder={str(suggestion)} />
+            </Field>
+          )}
+          <Field label="Date du paiement"><Input type="date" value={paidOn} onChange={setPaidOn} max={today()} required /></Field>
+        </Form>
+      )}
+    </Sheet>
+  );
+}

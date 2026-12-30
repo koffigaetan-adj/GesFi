@@ -1,0 +1,109 @@
+-- GesFi : schéma complet. À exécuter une fois sur une base Neon vide
+-- (SQL Editor de Neon, ou `npm run db:migrate`). Ré-exécutable sans risque.
+-- Aucune donnée n'est insérée : chaque utilisateur crée ses propres comptes.
+
+-- ───────── Authentification (Better Auth) ─────────
+create table if not exists "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default current_timestamp not null, "updatedAt" timestamptz default current_timestamp not null, "twoFactorEnabled" boolean);
+create table if not exists "session" ("id" text not null primary key, "expiresAt" timestamptz not null, "token" text not null unique, "createdAt" timestamptz default current_timestamp not null, "updatedAt" timestamptz not null, "ipAddress" text, "userAgent" text, "userId" text not null references "user" ("id") on delete cascade);
+create table if not exists "account" ("id" text not null primary key, "accountId" text not null, "providerId" text not null, "userId" text not null references "user" ("id") on delete cascade, "accessToken" text, "refreshToken" text, "idToken" text, "accessTokenExpiresAt" timestamptz, "refreshTokenExpiresAt" timestamptz, "scope" text, "password" text, "createdAt" timestamptz default current_timestamp not null, "updatedAt" timestamptz not null);
+create table if not exists "verification" ("id" text not null primary key, "identifier" text not null, "value" text not null, "expiresAt" timestamptz not null, "createdAt" timestamptz default current_timestamp not null, "updatedAt" timestamptz default current_timestamp not null);
+create table if not exists "twoFactor" ("id" text not null primary key, "secret" text not null, "backupCodes" text not null, "userId" text not null references "user" ("id") on delete cascade, "verified" boolean, "failedVerificationCount" integer, "lockedUntil" timestamptz);
+create table if not exists "rateLimit" ("id" text not null primary key, "key" text not null unique, "count" integer not null, "lastRequest" bigint not null);
+create index if not exists "session_userId_idx" on "session" ("userId");
+create index if not exists "account_userId_idx" on "account" ("userId");
+create index if not exists "verification_identifier_idx" on "verification" ("identifier");
+create index if not exists "twoFactor_secret_idx" on "twoFactor" ("secret");
+create index if not exists "twoFactor_userId_idx" on "twoFactor" ("userId");
+
+-- ───────── Finances ─────────
+-- Les clés étrangères composites (id, user_id) interdisent, au niveau de la base,
+-- de rattacher une ligne aux données d'un autre utilisateur.
+create table if not exists user_settings (
+  user_id text primary key references "user"(id) on delete cascade,
+  xof_per_eur numeric(12,3) not null default 655.957 check (xof_per_eur > 0),
+  display_currency text not null default 'EUR' check (display_currency in ('EUR','XOF'))
+);
+
+-- Un « wallet » est un compte (ou un sous-compte si parent_id est rempli).
+create table if not exists wallet (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  parent_id uuid,
+  name text not null,
+  country text not null check (country in ('FR','TG','OTHER')),
+  currency text not null check (currency in ('EUR','XOF')),
+  kind text not null check (kind in ('current','savings','cash','mobile')),
+  initial_balance numeric(16,2) not null default 0,
+  goal numeric(16,2) check (goal > 0),
+  archived boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (id, user_id),
+  foreign key (parent_id, user_id) references wallet (id, user_id)
+);
+
+create table if not exists operation (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  kind text not null check (kind in ('income','expense','transfer','adjustment')),
+  wallet_id uuid not null,
+  to_wallet_id uuid,
+  amount numeric(16,2) not null,
+  to_amount numeric(16,2),
+  category text not null default '',
+  label text not null default '',
+  occurred_on date not null,
+  created_at timestamptz not null default now(),
+  unique (id, user_id),
+  foreign key (wallet_id, user_id) references wallet (id, user_id),
+  foreign key (to_wallet_id, user_id) references wallet (id, user_id),
+  check (kind = 'adjustment' or amount > 0),
+  check ((kind = 'transfer') = (to_wallet_id is not null)),
+  check ((kind = 'transfer') = (to_amount is not null)),
+  check (to_amount > 0),
+  check (to_wallet_id <> wallet_id)
+);
+
+create table if not exists debt (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  label text not null,
+  creditor text not null default '',
+  currency text not null check (currency in ('EUR','XOF')),
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  unique (id, user_id)
+);
+
+-- Une échéance est « payée » quand elle pointe vers une opération.
+-- Supprimer l'opération rouvre donc automatiquement l'échéance.
+create table if not exists installment (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  debt_id uuid not null,
+  due_date date not null,
+  amount numeric(16,2) not null check (amount > 0),
+  operation_id uuid references operation(id) on delete set null,
+  foreign key (debt_id, user_id) references debt (id, user_id) on delete cascade
+);
+
+-- Historique des pointages : solde réel constaté et écart avec le solde calculé.
+create table if not exists balance_check (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  wallet_id uuid not null,
+  checked_on date not null,
+  balance numeric(16,2) not null,
+  gap numeric(16,2) not null,
+  operation_id uuid references operation(id) on delete set null,
+  created_at timestamptz not null default now(),
+  foreign key (wallet_id, user_id) references wallet (id, user_id) on delete cascade
+);
+
+create index if not exists wallet_user_idx on wallet (user_id);
+create index if not exists operation_user_date_idx on operation (user_id, occurred_on desc);
+create index if not exists operation_wallet_idx on operation (wallet_id);
+create index if not exists operation_to_wallet_idx on operation (to_wallet_id);
+create index if not exists debt_user_idx on debt (user_id);
+create index if not exists installment_user_due_idx on installment (user_id, due_date);
+create index if not exists installment_operation_idx on installment (operation_id);
+create index if not exists balance_check_user_idx on balance_check (user_id, checked_on desc);

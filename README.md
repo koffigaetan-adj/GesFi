@@ -1,0 +1,58 @@
+# GesFi
+
+Gestion personnelle : comptes et sous-comptes (France, Togo), entrées, sorties, virements,
+épargne, dettes à échéances et pointage hebdomadaire. Multi-utilisateur : chacun ne voit
+que ses données, et aucune donnée n'est préremplie.
+
+## Ce qu'il faut créer
+
+### 1. La base de données (Neon)
+1. Sur [neon.com](https://neon.com), créez un projet (région Europe).
+2. Ouvrez **SQL Editor**, collez tout le contenu de [`db/schema.sql`](db/schema.sql) et exécutez.
+3. Dans **Connect**, copiez la chaîne **Pooled connection** : c'est `DATABASE_URL`.
+
+### 2. L'envoi des e-mails
+Nécessaire pour la confirmation d'inscription et le mot de passe oublié. Avec Gmail :
+activez la validation en deux étapes du compte Google, créez un **mot de passe d'application**,
+puis renseignez `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER=votre.adresse@gmail.com`,
+`SMTP_PASS=` (le mot de passe d'application) et `MAIL_FROM=GesFi <votre.adresse@gmail.com>`.
+Tout autre service SMTP convient.
+
+### 3. Les variables d'environnement
+Copiez `.env.example` en `.env` et remplissez-le. Le secret se génère avec :
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+## Lancer en local
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+```
+
+Sans SMTP, les liens de confirmation s'affichent dans le terminal.
+`npm run db:migrate` applique le schéma si vous n'utilisez pas le SQL Editor.
+
+## Mettre en ligne (Vercel)
+
+1. Importez le dépôt dans Vercel.
+2. **Settings → Environment Variables** : ajoutez toutes les variables de `.env`,
+   avec `BETTER_AUTH_URL` égale à l'adresse publique (ex. `https://mon-app.vercel.app`).
+3. Déployez, puis créez votre compte dans l'application.
+
+Sur téléphone : « Ajouter à l'écran d'accueil ». Une connexion internet est nécessaire.
+
+## Sécurité
+Mots de passe hachés (Better Auth), adresse e-mail à confirmer, double authentification
+par application avec codes de secours, limitation des tentatives, sessions révocables,
+cloisonnement des données par utilisateur jusque dans la base.
+
+## Organisation
+| Dossier | Contenu |
+|---|---|
+| `src/` | Interface React |
+| `server/` | API (Hono), authentification, e-mails |
+| `api/` | Point d'entrée Vercel |
+| `db/schema.sql` | Schéma de la base |
