@@ -24,13 +24,21 @@ create table if not exists user_settings (
   display_currency text not null default 'EUR' check (display_currency in ('EUR','XOF'))
 );
 
+-- Le pays n'est plus suivi ; la banque est choisie dans la liste de src/data/banks.js (qui porte les logos).
+alter table wallet drop column if exists country;
+alter table wallet drop column if exists logo_url;
+alter table wallet add column if not exists bank text not null default '';
+
+-- Rappel de pointage : jour de semaine (1 = lundi … 7 = dimanche) ou jour du mois (1 à 31).
+alter table user_settings add column if not exists check_frequency text not null default 'weekly' check (check_frequency in ('weekly','monthly','off'));
+alter table user_settings add column if not exists check_day smallint not null default 7 check (check_day between 1 and 31);
+
 -- Un « wallet » est un compte (ou un sous-compte si parent_id est rempli).
 create table if not exists wallet (
   id uuid primary key default gen_random_uuid(),
   user_id text not null references "user"(id) on delete cascade,
   parent_id uuid,
   name text not null,
-  country text not null check (country in ('FR','TG','OTHER')),
   currency text not null check (currency in ('EUR','XOF')),
   kind text not null check (kind in ('current','savings','cash','mobile')),
   initial_balance numeric(16,2) not null default 0,

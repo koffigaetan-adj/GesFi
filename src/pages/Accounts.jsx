@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { COUNTRIES, KINDS, balanceAt, convert, effect, format, formatDay, weeklyDates } from '../lib/money.js';
+import { KINDS, balanceAt, convert, effect, format, formatDay, weeklyDates } from '../lib/money.js';
 import { Empty, Sheet } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
 import { OperationForm, WalletForm } from '../components/forms.jsx';
+import WalletLogo from '../components/WalletLogo.jsx';
 
 export default function Accounts({ ctx }) {
   const { wallets, operations, checks, settings } = ctx.data;
@@ -22,12 +23,16 @@ export default function Accounts({ ctx }) {
     return (
       <li key={w.id} className={child ? 'child' : ''}>
         <button onClick={() => setOpen(w.id)}>
+          <WalletLogo small={child} wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
           <span className="grow">
             <strong>{w.name}{w.archived && ' (archivé)'}</strong>
             <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}</small>
             {w.goal > 0 && <progress max={w.goal} value={Math.max(0, balance)} />}
           </span>
-          <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
+          <span className="amounts">
+            <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
+            {w.currency !== main && <small className="num">≈ {format(convert(balance, w.currency, main, settings.xof_per_eur), main)}</small>}
+          </span>
         </button>
       </li>
     );
@@ -48,25 +53,27 @@ export default function Accounts({ ctx }) {
         </Empty>
       )}
 
-      {Object.entries(COUNTRIES).map(([code, name]) => {
-        const group = roots.filter((w) => w.country === code);
-        if (!group.length) return null;
-        const total = visible
-          .filter((w) => w.country === code && !w.archived)
-          .reduce((s, w) => s + convert(balanceAt(w, operations), w.currency, main, settings.xof_per_eur), 0);
-        return (
-          <section className="card" key={code}>
-            <div className="card-head"><h2>{name}</h2><span className="num">{format(total, main)}</span></div>
-            <ul className="list">
-              {group.flatMap((w) => [row(w, false), ...visible.filter((s) => s.parent_id === w.id).map((s) => row(s, true))])}
-            </ul>
-          </section>
-        );
-      })}
+      <div className="accounts">
+        {roots.map((root) => {
+          const subs = visible.filter((s) => s.parent_id === root.id);
+          const total = [root, ...subs]
+            .filter((w) => !w.archived)
+            .reduce((s, w) => s + convert(balanceAt(w, operations), w.currency, main, settings.xof_per_eur), 0);
+          return (
+            <section className="card" key={root.id}>
+              <ul className="list">{[row(root, false), ...subs.map((s) => row(s, true))]}</ul>
+              {subs.length > 0 && <p className="card-total"><span>Total avec sous-comptes</span><strong className="num">{format(total, main)}</strong></p>}
+            </section>
+          );
+        })}
+      </div>
 
       {selected && !form && !editing && (
         <Sheet title={selected.name} onClose={() => setOpen(null)}>
           <p className="big num">{format(balanceAt(selected, operations), selected.currency)}</p>
+          {selected.currency !== main && (
+            <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings.xof_per_eur), main)}</p>
+          )}
           <div className="toolbar">
             <button className="btn btn-primary" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'income' }); }}>Entrée</button>
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id }); }}>Sortie</button>

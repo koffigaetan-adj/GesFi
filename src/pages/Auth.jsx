@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { authClient, must } from '../lib/auth.js';
-import { Field, Form, Input } from '../components/ui.jsx';
+import { Field, Form, Input, PasswordField } from '../components/ui.jsx';
 import Logo from '../components/Logo.jsx';
 
 export default function Auth({ path, go }) {
@@ -78,8 +78,8 @@ export default function Auth({ path, go }) {
     <main className="auth">
       <section className="auth-brand">
         <Logo />
-        <h1>Tout votre argent, en France comme au Togo, au même endroit.</h1>
-        <p>Comptes, sous-comptes, épargne, dettes et pointage de la semaine.</p>
+        <h1>Tous vos comptes, au même endroit.</h1>
+        <p>Banques, mobile money, espèces, épargne et dettes : suivez tout, faites le point quand vous voulez.</p>
       </section>
       <section className="auth-card">
         <h2>{screen.title}</h2>
@@ -92,12 +92,10 @@ export default function Auth({ path, go }) {
             <Field label="Adresse e-mail"><Input type="email" value={email} onChange={setEmail} autoComplete="email" required /></Field>
           )}
           {['login', 'register', 'reset'].includes(mode) && (
-            <Field label="Mot de passe" hint={mode !== 'login' ? '10 caractères minimum' : null}>
-              <Input type="password" value={password} onChange={setPassword} required minLength={mode === 'login' ? undefined : 10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
-            </Field>
+            <PasswordField label="Mot de passe" hint={mode !== 'login' ? '10 caractères minimum' : null} value={password} onChange={setPassword} required minLength={mode === 'login' ? undefined : 10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
           )}
           {['register', 'reset'].includes(mode) && (
-            <Field label="Confirmer le mot de passe"><Input type="password" value={confirm} onChange={setConfirm} required autoComplete="new-password" /></Field>
+            <PasswordField label="Confirmer le mot de passe" value={confirm} onChange={setConfirm} required autoComplete="new-password" />
           )}
           {mode === 'code' && (
             <>

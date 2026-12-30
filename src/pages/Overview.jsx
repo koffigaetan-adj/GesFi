@@ -1,10 +1,13 @@
-import { addDays, balanceAt, convert, format, formatDay, today, weeklyDates, COUNTRIES } from '../lib/money.js';
+import { ArrowDownLeft, ArrowUpRight, HandCoins, PiggyBank } from 'lucide-react';
+import { addDays, addMonths, balanceAt, convert, format, formatDay, today, weeklyDates, KINDS } from '../lib/money.js';
+import { HBars, MonthBars } from '../components/Bars.jsx';
+import WalletLogo from '../components/WalletLogo.jsx';
 import { Empty } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
 
 export default function Overview({ ctx }) {
-  const { wallets, operations, installments, debts, checks, settings } = ctx.data;
+  const { wallets, operations, installments, debts, settings } = ctx.data;
   const rate = settings.xof_per_eur;
   const main = settings.display_currency;
   const other = main === 'EUR' ? 'XOF' : 'EUR';
@@ -13,7 +16,7 @@ export default function Overview({ ctx }) {
   if (!wallets.length)
     return (
       <Empty title={`Bienvenue ${ctx.user.name}`} action={<button className="btn btn-primary" onClick={() => ctx.go('/comptes')}>Créer mon premier compte</button>}>
-        Ajoutez vos comptes en France et au Togo, avec leurs sous-comptes. Vous pourrez ensuite saisir vos entrées, sorties et dettes.
+        Ajoutez vos comptes et leurs sous-comptes. Vous pourrez ensuite saisir vos entrées, sorties et dettes.
       </Empty>
     );
 
@@ -24,18 +27,34 @@ export default function Overview({ ctx }) {
 
   const month = today().slice(0, 7);
   const currencyOf = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
-  const flow = (kind) =>
-    operations
-      .filter((o) => o.kind === kind && o.occurred_on.startsWith(month))
-      .reduce((s, o) => s + convert(o.amount, currencyOf[o.wallet_id], main, rate), 0);
-  const income = flow('income');
-  const expense = flow('expense');
+  const inMain = (o) => convert(o.amount, currencyOf[o.wallet_id], main, rate);
+  const flow = (kind, key) =>
+    operations.filter((o) => o.kind === kind && o.occurred_on.startsWith(key)).reduce((s, o) => s + inMain(o), 0);
+  const income = flow('income', month);
+  const expense = flow('expense', month);
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const date = addMonths(`${month}-01`, i - 5);
+    const key = date.slice(0, 7);
+    return {
+      key,
+      short: formatDay(date, { month: 'short' }),
+      long: formatDay(date, { month: 'long', year: 'numeric' }),
+      income: flow('income', key),
+      expense: flow('expense', key),
+    };
+  });
+  const byCategory = {};
+  for (const o of operations)
+    if (o.kind === 'expense' && o.occurred_on.startsWith(month)) byCategory[o.category || 'Autre'] = (byCategory[o.category || 'Autre'] || 0) + inMain(o);
+  const categories = Object.entries(byCategory).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 6);
+  const byKind = Object.entries(KINDS)
+    .map(([kind, label]) => ({ label, value: sum(active.filter((w) => w.kind === kind)) }))
+    .filter((r) => r.value > 0);
 
   const debtOf = Object.fromEntries(debts.map((d) => [d.id, d]));
   const open = installments.filter((i) => !i.operation_id);
   const owed = open.reduce((s, i) => s + convert(i.amount, debtOf[i.debt_id].currency, main, rate), 0);
   const soon = open.filter((i) => i.due_date <= addDays(today(), 30)).slice(0, 5);
-  const needsCheck = active.length > 0 && !checks.some((c) => c.checked_on > addDays(today(), -7));
 
   const history = weeklyDates(wallets, operations).map((date) => ({ date, value: sum(active, date) }));
 
@@ -45,31 +64,56 @@ export default function Overview({ ctx }) {
         <p>Vous avez aujourd’hui</p>
         <p className="hero-amount num">{format(total, main)}</p>
         <p className="num">soit {format(convert(total, main, other, rate), other)}</p>
-        <dl>
-          {Object.entries(COUNTRIES).map(([code, name]) => {
-            const list = active.filter((w) => w.country === code);
-            return list.length ? <div key={code}><dt>{name}</dt><dd className="num">{format(sum(list), main)}</dd></div> : null;
-          })}
-          <div><dt>dont épargne</dt><dd className="num">{format(savings, main)}</dd></div>
-          <div><dt>Dettes restantes</dt><dd className="num">{format(owed, main)}</dd></div>
-        </dl>
       </section>
 
-      {needsCheck && (
-        <button className="callout wide" onClick={() => ctx.go('/pointage')}>
-          <strong>Pointage de la semaine à faire</strong>
-          <span>Vérifiez le solde réel de chaque compte.</span>
-        </button>
-      )}
+      <div className="tiles wide">
+        {[
+          [ArrowDownLeft, 'Entrées du mois', income, 'pos'],
+          [ArrowUpRight, 'Sorties du mois', expense, 'neg'],
+          [PiggyBank, 'Épargne', savings, ''],
+          [HandCoins, 'Dettes restantes', owed, ''],
+        ].map(([Icon, label, value, tone]) => (
+          <div className="tile" key={label}>
+            <span className={`badge ${tone}`}><Icon size={18} /></span>
+            <small>{label}</small>
+            <strong className="num">{format(value, main)}</strong>
+          </div>
+        ))}
+      </div>
+
+      <section className="wide">
+        <div className="card-head">
+          <h2>Mes comptes</h2>
+          <button className="link" onClick={() => ctx.go('/comptes')}>Gérer</button>
+        </div>
+        <div className="strip">
+          {active.map((w) => (
+            <button key={w.id} className="mini" onClick={() => ctx.go('/comptes')}>
+              <WalletLogo wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
+              <small>{w.name}</small>
+              <strong className="num">{format(balanceAt(w, operations), w.currency)}</strong>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section className="card">
-        <h2>Ce mois-ci</h2>
-        <dl className="pairs">
-          <div><dt>Entrées</dt><dd className="num pos">{format(income, main)}</dd></div>
-          <div><dt>Sorties</dt><dd className="num neg">{format(expense, main)}</dd></div>
-          <div className="total"><dt>Reste</dt><dd className="num">{format(income - expense, main, { sign: true })}</dd></div>
-        </dl>
+        <h2>Entrées et sorties, 6 mois</h2>
+        <MonthBars months={months} currency={main} />
+        <p className="hint">Ce mois-ci, il reste <strong className="num">{format(income - expense, main, { sign: true })}</strong></p>
       </section>
+
+      <section className="card">
+        <h2>Dépenses du mois par catégorie</h2>
+        {categories.length ? <HBars rows={categories} currency={main} /> : <p className="hint">Aucune sortie ce mois-ci.</p>}
+      </section>
+
+      {byKind.length > 0 && (
+        <section className="card">
+          <h2>Où se trouve votre argent</h2>
+          <HBars rows={byKind} currency={main} />
+        </section>
+      )}
 
       <section className="card">
         <h2>Échéances à 30 jours</h2>

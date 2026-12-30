@@ -1,4 +1,3 @@
-export const COUNTRIES = { FR: 'France', TG: 'Togo', OTHER: 'Ailleurs' };
 export const KINDS = { current: 'Courant', savings: 'Épargne', cash: 'Espèces', mobile: 'Mobile money' };
 export const INCOME_CATEGORIES = ['Salaire', 'Prime', 'Remboursement', 'Vente', 'Aide reçue', 'Autre'];
 export const EXPENSE_CATEGORIES = ['Loyer', 'Courses', 'Transport', 'Factures', 'Abonnements', 'Famille', 'Santé', 'Loisirs', 'Achats', 'Frais bancaires', 'Autre'];
@@ -70,4 +69,34 @@ export function download(name, content, type) {
   a.download = name;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+export const WEEKDAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+
+/** Dernière et prochaine date prévues pour le pointage (null si aucun rappel). */
+export function checkSchedule({ check_frequency: frequency, check_day: day }, now = today()) {
+  if (frequency === 'off') return null;
+  if (frequency === 'weekly') {
+    const weekday = new Date(`${now}T12:00:00`).getDay() || 7;
+    const last = addDays(now, -((weekday - day + 7) % 7));
+    return { last, next: addDays(last, 7) };
+  }
+  // Mensuel : le 31 devient le dernier jour des mois plus courts.
+  const inMonth = (offset) => {
+    const [y, m] = now.split('-').map(Number);
+    const length = new Date(y, m + offset, 0).getDate();
+    return new Date(y, m - 1 + offset, Math.min(day, length), 12).toLocaleDateString('sv-SE');
+  };
+  const offset = inMonth(0) <= now ? 0 : -1;
+  return { last: inMonth(offset), next: inMonth(offset + 1) };
+}
+
+/** À faire : une échéance de pointage est passée sans qu'aucun solde n'ait été saisi. */
+export function checkDue(settings, wallets, checks, now = today()) {
+  const schedule = checkSchedule(settings, now);
+  if (!schedule) return false;
+  // Pas de rappel pour une date antérieure au premier compte.
+  const tracked = wallets.some((w) => !w.archived && new Date(w.created_at).toLocaleDateString('sv-SE') <= schedule.last);
+  // Un pointage fait jusqu'à deux jours en avance compte.
+  return tracked && !checks.some((c) => c.checked_on >= addDays(schedule.last, -2));
 }

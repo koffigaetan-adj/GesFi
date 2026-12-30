@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { auth } from './auth.js';
 import { query, transaction } from './db.js';
+import { BANKS } from '../src/data/banks.js';
 
 export const data = new Hono();
 
@@ -56,7 +57,7 @@ const found = (rows) => {
 const ownWallet = async (q, uid, walletId) =>
   found(await q('select * from wallet where id = $1 and user_id = $2 for update', [walletId, uid]));
 
-const SETTINGS_DEFAULT = { xof_per_eur: 655.957, display_currency: 'EUR' };
+const SETTINGS_DEFAULT = { xof_per_eur: 655.957, display_currency: 'EUR', check_frequency: 'weekly', check_day: 7 };
 
 // ───────── Lecture globale ─────────
 data.get('/data', async (c) => {
@@ -68,7 +69,7 @@ data.get('/data', async (c) => {
       'select * from debt where user_id = $1 order by created_at desc',
       'select * from installment where user_id = $1 order by due_date',
       'select * from balance_check where user_id = $1 order by checked_on desc, created_at desc',
-      'select xof_per_eur, display_currency from user_settings where user_id = $1',
+      'select xof_per_eur, display_currency, check_frequency, check_day from user_settings where user_id = $1',
     ].map((sql) => query(sql, [uid])),
   );
   return c.json({ wallets, operations, debts, installments, checks, settings: settings[0] || SETTINGS_DEFAULT });
@@ -77,7 +78,7 @@ data.get('/data', async (c) => {
 // ───────── Comptes et sous-comptes ─────────
 const walletFields = {
   name: text(60).min(1),
-  country: z.enum(['FR', 'TG', 'OTHER']),
+  bank: z.string().refine((v) => v === '' || Object.hasOwn(BANKS, v)),
   kind: z.enum(['current', 'savings', 'cash', 'mobile']),
   initial_balance: money,
   goal: positive.nullable(),
@@ -92,24 +93,34 @@ data.post('/wallets', async (c) => {
       if (parent.parent_id) throw new Refused('Un sous-compte ne peut pas avoir de sous-compte.');
     }
     await q(
-      `insert into wallet (user_id, parent_id, name, country, currency, kind, initial_balance, goal)
+      `insert into wallet (user_id, parent_id, name, bank, currency, kind, initial_balance, goal)
        values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [uid, w.parent_id, w.name, w.country, w.currency, w.kind, w.initial_balance, w.goal],
+      [uid, w.parent_id, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal],
     );
   });
   return c.json({ ok: true }, 201);
 });
 
-// La devise et le rattachement ne changent pas : les montants déjà saisis perdraient leur sens.
+// La devise ne change que sur un compte sans historique : sinon les montants saisis perdraient leur sens.
 data.put('/wallets/:id', async (c) => {
-  const w = await body(c, z.object({ ...walletFields, archived: z.boolean() }));
-  found(
-    await query(
-      `update wallet set name=$3, country=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8
-       where id=$1 and user_id=$2 returning id`,
-      [paramId(c), c.get('uid'), w.name, w.country, w.kind, w.initial_balance, w.goal, w.archived],
-    ),
-  );
+  const uid = c.get('uid');
+  const walletId = paramId(c);
+  const w = await body(c, z.object({ ...walletFields, currency, archived: z.boolean() }));
+  await transaction(async (q) => {
+    const old = await ownWallet(q, uid, walletId);
+    if (old.currency !== w.currency) {
+      const used = await q(
+        `select 1 from operation where wallet_id = $1 or to_wallet_id = $1
+         union all select 1 from balance_check where wallet_id = $1 limit 1`,
+        [walletId],
+      );
+      if (used.length) throw new Refused('Ce compte a déjà un historique : sa devise ne peut plus changer.', 409);
+    }
+    await q(
+      `update wallet set name=$2, bank=$3, currency=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8 where id=$1`,
+      [walletId, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.archived],
+    );
+  });
   return c.json({ ok: true });
 });
 
@@ -342,11 +353,22 @@ data.post('/checks', async (c) => {
 
 // ───────── Réglages et remise à zéro ─────────
 data.put('/settings', async (c) => {
-  const s = await body(c, z.object({ xof_per_eur: z.number().positive().max(100000), display_currency: currency }));
+  const s = await body(
+    c,
+    z
+      .object({
+        xof_per_eur: z.number().positive().max(100000),
+        display_currency: currency,
+        check_frequency: z.enum(['weekly', 'monthly', 'off']),
+        check_day: z.number().int().min(1).max(31),
+      })
+      .refine((v) => v.check_frequency !== 'weekly' || v.check_day <= 7),
+  );
   await query(
-    `insert into user_settings (user_id, xof_per_eur, display_currency) values ($1,$2,$3)
-     on conflict (user_id) do update set xof_per_eur = excluded.xof_per_eur, display_currency = excluded.display_currency`,
-    [c.get('uid'), s.xof_per_eur, s.display_currency],
+    `insert into user_settings (user_id, xof_per_eur, display_currency, check_frequency, check_day) values ($1,$2,$3,$4,$5)
+     on conflict (user_id) do update set xof_per_eur = excluded.xof_per_eur, display_currency = excluded.display_currency,
+       check_frequency = excluded.check_frequency, check_day = excluded.check_day`,
+    [c.get('uid'), s.xof_per_eur, s.display_currency, s.check_frequency, s.check_day],
   );
   return c.json({ ok: true });
 });

@@ -3,14 +3,21 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api.js';
 import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
-import { download, parseAmount, today } from '../lib/money.js';
-import { Amount, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
+import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount, today } from '../lib/money.js';
+import { Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
 
 export default function Settings({ ctx }) {
   const { settings } = ctx.data;
   const [rate, setRate] = useState(String(settings.xof_per_eur).replace('.', ','));
   const [currency, setCurrency] = useState(settings.display_currency);
   const [theme, setTheme] = useState(getTheme);
+  const [frequency, setFrequency] = useState(settings.check_frequency);
+  const [day, setDay] = useState(String(settings.check_day));
+  const next = checkSchedule({ check_frequency: frequency, check_day: Number(day) })?.next;
+  // Passer d'un rythme à l'autre propose un jour valable.
+  const changeFrequency = (value) => { setFrequency(value); setDay(value === 'weekly' ? '7' : '1'); };
+  const saveReminder = () =>
+    ctx.act(() => api('PUT', '/settings', { ...settings, check_frequency: frequency, check_day: Number(day) }));
   const [dialog, setDialog] = useState(null);
   const twoFactor = !!ctx.user.twoFactorEnabled;
 
@@ -18,7 +25,7 @@ export default function Settings({ ctx }) {
     ctx.act(async () => {
       const xof_per_eur = parseAmount(rate);
       if (!(xof_per_eur > 0)) throw new Error('Taux invalide.');
-      await api('PUT', '/settings', { xof_per_eur, display_currency: currency });
+      await api('PUT', '/settings', { ...settings, xof_per_eur, display_currency: currency });
     });
 
   return (
@@ -30,7 +37,24 @@ export default function Settings({ ctx }) {
         </div>
         <Form onSubmit={save} submit="Enregistrer">
           <Field label="Devise des totaux"><Select value={currency} onChange={setCurrency} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
-          <Field label="1 € en francs CFA" hint="Parité officielle : 655,957"><Amount value={rate} onChange={setRate} inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" /></Field>
+          <Field label="1 € en francs CFA" hint="Parité fixe : 655,957. À modifier seulement pour appliquer un autre taux."><Amount value={rate} onChange={setRate} inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" /></Field>
+        </Form>
+        <a className="link" href="https://www.google.com/search?q=1+euro+en+franc+CFA" target="_blank" rel="noreferrer">Vérifier le taux sur Google</a>
+      </section>
+
+      <section className="card">
+        <h2>Rappel de pointage</h2>
+        <Form onSubmit={saveReminder} submit="Enregistrer le rappel">
+          <Segmented label="Rythme" value={frequency} onChange={changeFrequency} options={[['weekly', 'Chaque semaine'], ['monthly', 'Chaque mois'], ['off', 'Aucun']]} />
+          {frequency === 'weekly' && (
+            <Field label="Quel jour ?"><Select value={day} onChange={setDay} options={WEEKDAYS.map((name, i) => [String(i + 1), name])} /></Field>
+          )}
+          {frequency === 'monthly' && (
+            <Field label="Quel jour du mois ?" hint="Dans un mois plus court, ce sera le dernier jour.">
+              <Select value={day} onChange={setDay} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} />
+            </Field>
+          )}
+          <p className="hint">{next ? `Prochain rappel : ${formatDay(next, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. Il s’affiche dans l’application.` : 'Aucun rappel ne sera affiché.'}</p>
         </Form>
       </section>
 
@@ -69,7 +93,7 @@ function TwoFactor({ enabled, ctx, onClose }) {
   // Figé à l'ouverture : la session change pendant la configuration.
   const [wasEnabled] = useState(enabled);
   const passwordField = (
-    <Field label="Votre mot de passe"><Input type="password" value={password} onChange={setPassword} autoComplete="current-password" required /></Field>
+    <PasswordField label="Votre mot de passe" value={password} onChange={setPassword} autoComplete="current-password" required />
   );
 
   const start = async () => {
@@ -124,8 +148,8 @@ function Password({ ctx, onClose }) {
   return (
     <Sheet title="Changer le mot de passe" onClose={onClose}>
       <Form onSubmit={change} submit="Modifier">
-        <Field label="Mot de passe actuel"><Input type="password" value={current} onChange={setCurrent} autoComplete="current-password" required /></Field>
-        <Field label="Nouveau mot de passe" hint="10 caractères minimum"><Input type="password" value={next} onChange={setNext} autoComplete="new-password" minLength={10} required /></Field>
+        <PasswordField label="Mot de passe actuel" value={current} onChange={setCurrent} autoComplete="current-password" required />
+        <PasswordField label="Nouveau mot de passe" hint="10 caractères minimum" value={next} onChange={setNext} autoComplete="new-password" minLength={10} required />
       </Form>
     </Sheet>
   );
@@ -154,7 +178,7 @@ function DeleteAccount({ ctx, onClose }) {
     <Sheet title="Supprimer mon compte" onClose={onClose}>
       <Form onSubmit={remove} submit="Supprimer définitivement" danger>
         <p>Votre compte et toutes vos données seront supprimés. C’est irréversible.</p>
-        <Field label="Votre mot de passe"><Input type="password" value={password} onChange={setPassword} autoComplete="current-password" required /></Field>
+        <PasswordField label="Votre mot de passe" value={password} onChange={setPassword} autoComplete="current-password" required />
       </Form>
     </Sheet>
   );

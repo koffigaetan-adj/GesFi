@@ -61,6 +61,7 @@ export default function Debts({ ctx }) {
                 <li key={i.id} className="inst">
                   <span className="grow">
                     <strong className="num">{format(i.amount, debt.currency)}</strong>
+                    {debt.currency !== main && <small className="num">≈ {format(convert(i.amount, debt.currency, main, settings.xof_per_eur), main)}</small>}
                     <small className={late ? 'late' : ''}>
                       {i.operation_id ? paidFrom(i) : `${late ? 'En retard · ' : ''}${formatDay(i.due_date)}`}
                     </small>

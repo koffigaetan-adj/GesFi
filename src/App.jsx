@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, Plus, Settings as Gear, Wallet } from 'lucide-react';
+import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Plus, Settings as Gear, Wallet } from 'lucide-react';
 import { authClient } from './lib/auth.js';
 import { api } from './lib/api.js';
+import { checkDue, checkSchedule, formatDay } from './lib/money.js';
 import Auth from './pages/Auth.jsx';
 import Overview from './pages/Overview.jsx';
 import Accounts from './pages/Accounts.jsx';
@@ -11,6 +12,7 @@ import Review from './pages/Review.jsx';
 import Settings from './pages/Settings.jsx';
 import { OperationForm } from './components/forms.jsx';
 import Logo from './components/Logo.jsx';
+import { Segmented } from './components/ui.jsx';
 
 const PAGES = [
   ['/', 'Aperçu', LayoutDashboard, Overview],
@@ -97,16 +99,32 @@ function Shell({ user, path, go }) {
     },
     addOperation: (preset = {}) => setAdding(preset),
   };
-  const [, title, , Page] = PAGES.find(([p]) => p === path) || PAGES[0];
+  const [route, title, , Page] = PAGES.find(([p]) => p === path) || PAGES[0];
+  const due = checkDue(data.settings, data.wallets, data.checks);
+  const showIn = (display_currency) =>
+    api('PUT', '/settings', { ...data.settings, display_currency }).then(load).catch(ctx.fail);
 
   return (
     <div className="shell">
       <nav className="side" aria-label="Navigation">
         <Logo />
-        {PAGES.map(([p, label, Icon]) => (
-          <button key={p} aria-current={path === p ? 'page' : undefined} onClick={() => go(p)}><Icon size={19} />{label}</button>
+        <button className="side-add" onClick={() => ctx.addOperation()}><Plus size={18} />Nouvelle opération</button>
+        {[['Mon argent', PAGES.slice(0, 3)], ['À suivre', PAGES.slice(3, 5)], ['Préférences', PAGES.slice(5)]].map(([group, pages]) => (
+          <div className="side-group" key={group}>
+            <p>{group}</p>
+            {pages.map(([p, label, Icon]) => (
+              <button key={p} className="side-link" aria-current={route === p ? 'page' : undefined} onClick={() => go(p)} data-due={p === '/pointage' && due}><Icon size={19} />{label}</button>
+            ))}
+          </div>
         ))}
-        <button className="btn btn-primary" onClick={() => ctx.addOperation()}><Plus size={18} />Nouvelle opération</button>
+        <div className="side-user">
+          <span aria-hidden="true">{(user.name || user.email)[0].toUpperCase()}</span>
+          <div>
+            <strong>{user.name}</strong>
+            <small>{user.email}</small>
+          </div>
+          <button className="icon-btn" aria-label="Se déconnecter" title="Se déconnecter" onClick={() => authClient.signOut().then(() => go('/'))}><LogOut size={18} /></button>
+        </div>
       </nav>
 
       <main className="page">
@@ -117,7 +135,19 @@ function Shell({ user, path, go }) {
             <button className="icon-btn" onClick={() => go('/reglages')} aria-label="Réglages"><Gear size={20} /></button>
           </div>
         </header>
-        <Page ctx={ctx} />
+        {due && route !== '/pointage' && (
+          <button className="callout" onClick={() => go('/pointage')}>
+            <strong>Pointage à faire</strong>
+            <span>Prévu le {formatDay(checkSchedule(data.settings).last, { weekday: 'long', day: 'numeric', month: 'long' })}. Vérifiez le solde réel de vos comptes.</span>
+          </button>
+        )}
+        {['/', '/comptes', '/dettes', '/operations'].includes(route) && (
+          <div className="currency">
+            <span>Voir en</span>
+            <Segmented label="Devise d’affichage" value={data.settings.display_currency} onChange={showIn} options={[['EUR', 'Euro'], ['XOF', 'FCFA']]} />
+          </div>
+        )}
+        <Page key={route === '/reglages' ? data.settings.display_currency : route} ctx={ctx} />
       </main>
 
       <nav className="tabs" aria-label="Navigation">
@@ -125,7 +155,7 @@ function Shell({ user, path, go }) {
           if (!item)
             return <button key="add" className="fab" onClick={() => ctx.addOperation()} aria-label="Nouvelle opération"><Plus size={26} /></button>;
           const [p, label, Icon] = item;
-          return <button key={p} aria-current={path === p ? 'page' : undefined} onClick={() => go(p)}><Icon size={21} />{label}</button>;
+          return <button key={p} aria-current={path === p ? 'page' : undefined} onClick={() => go(p)} data-due={p === '/pointage' && due}><Icon size={21} />{label}</button>;
         })}
       </nav>
 

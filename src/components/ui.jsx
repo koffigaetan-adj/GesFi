@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Eye, EyeOff, X } from 'lucide-react';
 
 /** Panneau modal basé sur <dialog> (focus piégé et touche Échap gérés par le navigateur). */
 export function Sheet({ title, onClose, children }) {
@@ -69,6 +69,24 @@ export function Field({ label, hint, children }) {
 
 export function Input({ value, onChange, ...props }) {
   return <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />;
+}
+
+/** Champ mot de passe avec un œil pour afficher ce qu'on tape. */
+export function PasswordField({ label, hint, value, onChange, ...props }) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}><span>{label}</span></label>
+      <div className="password">
+        <input id={id} type={visible ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} autoCapitalize="none" spellCheck={false} {...props} />
+        <button type="button" className="icon-btn" onClick={() => setVisible(!visible)} aria-label={visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'} aria-pressed={visible}>
+          {visible ? <EyeOff size={19} /> : <Eye size={19} />}
+        </button>
+      </div>
+      {hint && <small>{hint}</small>}
+    </div>
+  );
 }
 
 export function Amount({ value, onChange, signed, ...props }) {

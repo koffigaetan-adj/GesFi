@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { COUNTRIES, KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay } from '../lib/money.js';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay } from '../lib/money.js';
 import { Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
+import WalletLogo from './WalletLogo.jsx';
+import { BANKS, BANK_GROUPS } from '../data/banks.js';
 
 const str = (n) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
 const need = (text, message = 'Montant invalide.') => {
@@ -23,39 +25,70 @@ export function walletOptions(wallets, keep = []) {
 export function WalletForm({ wallet, parent, onClose, ctx }) {
   const [f, set] = useState(() => ({
     name: wallet?.name || '',
-    country: wallet?.country || parent?.country || 'FR',
-    currency: wallet?.currency || parent?.currency || 'EUR',
+    bank: wallet?.bank || parent?.bank || '',
+    currency: wallet?.currency || parent?.currency || ctx.data.settings.display_currency,
     kind: wallet?.kind || (parent ? 'savings' : 'current'),
     initial_balance: str(wallet?.initial_balance ?? 0),
     goal: str(wallet?.goal),
   }));
-  const up = (key) => (value) =>
-    set((s) => ({ ...s, [key]: value, ...(key === 'country' && !wallet ? { currency: value === 'TG' ? 'XOF' : 'EUR' } : {}) }));
+  // Avec un historique, la devise est figée.
+  const locked = !!wallet && (
+    ctx.data.operations.some((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id) ||
+    ctx.data.checks.some((c) => c.wallet_id === wallet.id)
+  );
+  const up = (key) => (value) => set((s) => ({ ...s, [key]: value }));
+  // Choisir la banque remplit le nom, la devise et le type ; tout reste modifiable.
+  const chooseBank = (id) =>
+    set((s) => {
+      const bank = BANKS[id];
+      const untouched = !s.name || s.name === BANKS[s.bank]?.name;
+      return {
+        ...s,
+        bank: id,
+        name: untouched && bank && id !== 'autre' ? bank.name : s.name,
+        currency: !locked && bank?.currency ? bank.currency : s.currency,
+        kind: bank?.kind || (['cash', 'mobile'].includes(s.kind) && id !== 'autre' ? 'current' : s.kind),
+      };
+    });
 
   const save = (archived = wallet?.archived ?? false) =>
     ctx.act(async () => {
       const payload = {
         name: f.name,
-        country: f.country,
+        bank: f.bank,
         kind: f.kind,
         initial_balance: need(f.initial_balance || '0'),
         goal: f.kind === 'savings' && f.goal ? need(f.goal, 'Objectif invalide.') : null,
       };
-      if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, archived });
+      if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, currency: f.currency, archived });
       else await api('POST', '/wallets', { ...payload, currency: f.currency, parent_id: parent?.id ?? null });
     }, onClose);
 
   return (
     <Sheet title={wallet ? 'Modifier le compte' : parent ? `Sous-compte de ${parent.name}` : 'Nouveau compte'} onClose={onClose}>
       <Form onSubmit={() => save()} submit="Enregistrer">
-        <Field label="Nom"><Input value={f.name} onChange={up('name')} required maxLength={60} autoFocus /></Field>
+        {!parent && !wallet?.parent_id && (
+          <div className="bank-field">
+            <WalletLogo wallet={{ name: f.name || BANKS[f.bank]?.name || '?', bank: f.bank }} />
+            <Field label="Banque">
+              <select value={f.bank} onChange={(e) => chooseBank(e.target.value)} required autoFocus>
+                <option value="">Choisir…</option>
+                {BANK_GROUPS.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+        <Field label="Nom du compte"><Input value={f.name} onChange={up('name')} required maxLength={60} /></Field>
         <div className="row">
-          <Field label="Pays"><Select value={f.country} onChange={up('country')} options={Object.entries(COUNTRIES)} /></Field>
-          <Field label="Devise" hint={wallet ? 'Non modifiable' : null}>
-            <Select value={f.currency} onChange={up('currency')} disabled={!!wallet} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} />
+          <Field label="Type"><Select value={f.kind} onChange={up('kind')} options={Object.entries(KINDS)} /></Field>
+          <Field label="Devise" hint={locked ? 'Figée : le compte a un historique' : null}>
+            <Select value={f.currency} onChange={up('currency')} disabled={locked} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} />
           </Field>
         </div>
-        <Field label="Type"><Select value={f.kind} onChange={up('kind')} options={Object.entries(KINDS)} /></Field>
         <Field label="Solde de départ" hint="Ce qu’il y a sur le compte avant vos premières opérations.">
           <Amount value={f.initial_balance} onChange={up('initial_balance')} signed />
         </Field>

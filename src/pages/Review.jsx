@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { balanceAt, format, formatDay, parseAmount, today } from '../lib/money.js';
+import { balanceAt, checkSchedule, format, formatDay, parseAmount, today } from '../lib/money.js';
 import { Amount, Empty, Field, Form, Input } from '../components/ui.jsx';
 import { walletOptions } from '../components/forms.jsx';
 
 export default function Review({ ctx }) {
-  const { wallets, operations, checks } = ctx.data;
+  const { wallets, operations, checks, settings } = ctx.data;
+  const schedule = checkSchedule(settings);
   const [date, setDate] = useState(today());
   const [values, setValues] = useState({});
   const ordered = walletOptions(wallets).map(([id]) => wallets.find((w) => w.id === id));
@@ -30,7 +31,7 @@ export default function Review({ ctx }) {
   return (
     <>
       <p className="lead">
-        Chaque fin de semaine, recopiez le solde affiché par votre banque. S’il diffère du solde calculé, un ajustement est ajouté
+        {schedule ? `Prochain rappel le ${formatDay(schedule.next, { weekday: 'long', day: 'numeric', month: 'long' })}. ` : ''}Recopiez le solde affiché par votre banque. S’il diffère du solde calculé, un ajustement est ajouté
         pour que tout reste juste. Laissez vide un compte que vous ne vérifiez pas.
       </p>
       <section className="card">

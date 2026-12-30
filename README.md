@@ -1,6 +1,6 @@
 # GesFi
 
-Gestion personnelle : comptes et sous-comptes (France, Togo), entrées, sorties, virements,
+Gestion personnelle : comptes et sous-comptes entrées, sorties, virements,
 épargne, dettes à échéances et pointage hebdomadaire. Multi-utilisateur : chacun ne voit
 que ses données, et aucune donnée n'est préremplie.
 
@@ -26,6 +26,9 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
 
 ## Lancer en local
+
+Rien à créer : avec `DATABASE_URL` vide dans `.env`, une base Postgres embarquée démarre avec
+l'application et garde les données dans `.data/`. Neon et l'e-mail ne servent que pour la mise en ligne.
 
 ```bash
 npm install
