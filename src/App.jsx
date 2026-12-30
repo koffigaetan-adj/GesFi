@@ -13,6 +13,9 @@ import Review from './pages/Review.jsx';
 import Settings from './pages/Settings.jsx';
 import { OperationForm } from './components/forms.jsx';
 import Logo from './components/Logo.jsx';
+import { TontineMoney } from './components/Tontine.jsx';
+import { UserBadge } from './components/Avatar.jsx';
+import { flush, queued } from './lib/offline.js';
 import Art from './components/Art.jsx';
 import { Segmented } from './components/ui.jsx';
 import BurgerMenu from './components/BurgerMenu.jsx';
@@ -66,6 +69,8 @@ function Shell({ user, path, go }) {
   const [toast, setToast] = useState('');
   const [adding, setAdding] = useState(null);
   const [menu, setMenu] = useState(false);
+  const [receiving, setReceiving] = useState(null); // tontine dont on ramasse la part
+  const [waiting, setWaiting] = useState(() => queued(user.id).length);
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +90,24 @@ function Shell({ user, path, go }) {
     return () => document.removeEventListener('visibilitychange', refresh);
   }, [load]);
 
+  // Envoie les opérations saisies sans réseau, dès l'ouverture et au retour de la connexion.
+  useEffect(() => {
+    const count = () => setWaiting(queued(user.id).length);
+    const send = () =>
+      flush(user.id).then(({ sent, refused }) => {
+        count();
+        if (sent || refused) setToast(refused ? `${refused} opération(s) refusée(s), ${sent} envoyée(s)` : `${sent} opération(s) envoyée(s)`);
+        if (sent) load();
+      });
+    send();
+    addEventListener('online', send);
+    addEventListener('gesfi-queue', count);
+    return () => {
+      removeEventListener('online', send);
+      removeEventListener('gesfi-queue', count);
+    };
+  }, [user.id, load]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(''), 3500);
@@ -96,7 +119,7 @@ function Shell({ user, path, go }) {
     const urgent = urgentInstallments(data);
     if (!urgent.length || localStorage.getItem('gesfi-notified') === today()) return;
     try {
-      new Notification('GesFi : échéance à régler', { body: `${urgent.length} échéance(s) à régler bientôt.`, icon: '/icon-192.png' });
+      new Notification('GesFi : échéance à régler', { body: `${urgent.length} échéance(s) à suivre.`, icon: '/icon-192.png' });
       localStorage.setItem('gesfi-notified', today());
     } catch {
       // Certains mobiles refusent ce type de notification : le bandeau reste affiché.
@@ -122,10 +145,10 @@ function Shell({ user, path, go }) {
     fail: (err) => setToast(err.message),
     /** Écrit, recharge puis ferme. L'erreur remonte au formulaire appelant. */
     act: async (write, done) => {
-      await write();
+      const message = await write();
       await load();
       done?.();
-      setToast('Enregistré');
+      setToast(typeof message === 'string' ? message : 'Enregistré');
     },
     addOperation: (preset = {}) => setAdding(preset),
   };
@@ -157,7 +180,7 @@ function Shell({ user, path, go }) {
           </div>
         ))}
         <div className="side-user">
-          <span aria-hidden="true">{(user.name || user.email)[0].toUpperCase()}</span>
+          <UserBadge user={user} />
           <div>
             <strong>{user.name}</strong>
             <small>{user.email}</small>
@@ -178,6 +201,7 @@ function Shell({ user, path, go }) {
           </div>
           {TAGLINES[route] && <Art page={route} />}
         </header>
+        {waiting > 0 && <p className="notice" role="status">{waiting} opération(s) en attente d’envoi : elles partiront au retour du réseau.</p>}
         {due && route !== '/pointage' && (
           <button className="callout" onClick={() => go('/pointage')}>
             <strong>Pointage à faire</strong>
@@ -186,9 +210,9 @@ function Shell({ user, path, go }) {
         )}
         {urgent.length > 0 && route !== '/dettes' && (
           <button className="callout" onClick={() => go('/dettes')}>
-            <strong>{urgent.length > 1 ? `${urgent.length} échéances à régler` : 'Échéance à régler'}</strong>
+            <strong>{urgent.length > 1 ? `${urgent.length} échéances à suivre` : 'Échéance à suivre'}</strong>
             {urgent.slice(0, 3).map((i) => (
-              <span key={i.id}>{debtOf[i.debt_id].label} : {format(i.amount, debtOf[i.debt_id].currency)}, {i.due_date < today() ? 'en retard depuis le' : 'le'} {formatDay(i.due_date, { day: 'numeric', month: 'long' })}</span>
+              <span key={i.id}>{debtOf[i.debt_id].direction === 'owed' ? 'On vous doit, ' : ''}{debtOf[i.debt_id].label} : {format(i.amount, debtOf[i.debt_id].currency)}, {i.due_date < today() ? 'en retard depuis le' : 'le'} {formatDay(i.due_date, { day: 'numeric', month: 'long' })}</span>
             ))}
           </button>
         )}
@@ -199,10 +223,15 @@ function Shell({ user, path, go }) {
               <span key={t.wallet.id}>{t.wallet.name} : {format(t.nextAmount, t.wallet.currency)} à payer {t.nextDue < today() ? 'depuis le' : 'le'} {formatDay(t.nextDue, { day: 'numeric', month: 'long' })}</span>
             ))}
             {toReceive.map((t) => (
-              <span key={`r${t.wallet.id}`}>{t.wallet.name} : c’est votre mois, {format(t.total, t.wallet.currency)} à recevoir</span>
+              <span key={`r${t.wallet.id}`}>{t.wallet.name} : c’est à votre tour, {format(t.total, t.wallet.currency)} à recevoir</span>
             ))}
           </button>
         )}
+        {toReceive.map((t) => (
+          <button key={t.wallet.id} type="button" className="btn btn-primary wide-action" onClick={() => setReceiving(t.wallet)}>
+            J’ai reçu ma part : {t.wallet.name}
+          </button>
+        ))}
         {toConfirm.length > 0 && route === '/' && (
           <button className="callout" onClick={() => go('/prevu')}>
             <strong>À valider : {toConfirm.length} opération{toConfirm.length > 1 ? 's' : ''} du mois</strong>
@@ -239,6 +268,10 @@ function Shell({ user, path, go }) {
         <BurgerMenu onClose={() => setMenu(false)}>
           {(close) => (
             <>
+              <div className="side-user menu-user">
+                <UserBadge user={user} />
+                <div><strong>{user.name}</strong><small>{user.email}</small></div>
+              </div>
               {PAGES.map(([p, label, Icon]) => (
                 <button key={p} className="side-link" aria-current={route === p ? 'page' : undefined} onClick={() => { close(); go(p); }} data-due={p === '/pointage' && due}><Icon size={19} />{label}</button>
               ))}
@@ -248,6 +281,7 @@ function Shell({ user, path, go }) {
         </BurgerMenu>
       )}
 
+      {receiving && <TontineMoney wallet={receiving} mode="receive" ctx={ctx} onClose={() => setReceiving(null)} />}
       {adding && <OperationForm preset={adding} ctx={ctx} onClose={() => setAdding(null)} />}
       <div className="toast" role="status" data-show={!!toast}>{toast}</div>
     </div>

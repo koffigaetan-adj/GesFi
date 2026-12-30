@@ -33,6 +33,7 @@ export const addMonths = (iso, n) => {
   const last = new Date(y, m + n, 0).getDate();
   return new Date(y, m - 1 + n, Math.min(d, last), 12).toLocaleDateString('sv-SE');
 };
+export const monthOption = (month) => [month, formatDay(`${month}-01`, { month: 'long', year: 'numeric' })];
 export const formatDay = (iso, options = { day: 'numeric', month: 'short', year: 'numeric' }) =>
   new Intl.DateTimeFormat('fr-FR', options).format(new Date(`${iso}T12:00:00`));
 
@@ -126,27 +127,89 @@ export function urgentInstallments({ installments, settings }, now = today()) {
   return installments.filter((i) => !i.operation_id && i.due_date <= addDays(now, settings.remind_days));
 }
 
-/** Où en est une tontine : mois payés, prochaine cotisation et mois de réception. */
+/**
+ * Argent réellement à vous sur un compte. Après réception d'une tontine, la somme est sur le compte
+ * où vous l'avez déposée ; ce qui reste à verser est une dette, pas un solde négatif.
+ */
+export function heldBalance(wallet, operations, date) {
+  const balance = balanceAt(wallet, operations, date);
+  return wallet.tontine ? Math.max(0, balance) : balance;
+}
+export const tontineOwed = (wallet, operations) => (wallet.tontine ? Math.max(0, -balanceAt(wallet, operations)) : 0);
+
+/** Date de la cotisation n° index (à partir de 0) d'une tontine. */
+export function tontineDate(t, index) {
+  if (t.freq === 'week' || t.freq === 'day') return addDays(t.start, index * (t.freq === 'week' ? 7 : 1));
+  // Au mois : le jour 29 à 31 retombe sur la fin du mois quand le mois est plus court.
+  const month = addMonths(`${t.start}-01`, index);
+  const [y, mo] = month.split('-').map(Number);
+  return `${month.slice(0, 8)}${String(Math.min(t.day, new Date(y, mo, 0).getDate())).padStart(2, '0')}`;
+}
+
+/** Où en est une tontine : cotisations payées, prochaine échéance et tour de réception. */
 export function tontineStatus(wallet, operations, now = today()) {
   const t = wallet.tontine;
   const incoming = operations.reduce((s, o) => s + Math.max(0, effect(o, wallet.id)), 0);
   const paid = Math.round((t.before * t.amount + incoming) * 100) / 100;
   const count = Math.min(t.months, Math.floor((paid + 0.001) / t.amount));
   const total = t.amount * t.months;
-  const dayIn = (index) => addMonths(`${t.start}-01`, index).slice(0, 8) + String(t.day).padStart(2, '0');
-  // Le jour 29 à 31 retombe sur la fin du mois quand le mois est plus court.
-  const clamp = (iso) => (Number.isNaN(Date.parse(iso)) || !new Date(`${iso}T12:00:00Z`).toISOString().startsWith(iso) ? addDays(`${addMonths(`${iso.slice(0, 7)}-01`, 1)}`, -1) : iso);
   const received = t.received || operations.some((o) => o.wallet_id === wallet.id && o.kind === 'transfer');
-  const takeMonth = addMonths(`${t.start}-01`, t.take - 1);
+  const takeDate = tontineDate(t, t.take - 1);
+  const monthly = !t.freq || t.freq === 'month';
   return {
     count,
     paid,
     total,
     left: Math.max(0, Math.round((total - paid) * 100) / 100),
-    nextDue: count < t.months ? clamp(dayIn(count)) : null,
+    nextDue: count < t.months ? tontineDate(t, count) : null,
     nextAmount: Math.round(((count + 1) * t.amount - paid) * 100) / 100,
-    takeMonth,
+    takeDate,
+    takeLabel: monthly ? `en ${formatDay(takeDate, { month: 'long', year: 'numeric' })}` : `le ${formatDay(takeDate)}`,
     received,
-    toReceive: !received && now >= takeMonth,
+    toReceive: !received && now >= (monthly ? `${takeDate.slice(0, 7)}-01` : takeDate),
   };
+}
+
+/** Ce qu'il faut mettre de côté chaque mois pour atteindre un objectif daté. */
+export function goalPlan(wallet, balance, now = today()) {
+  if (!wallet.goal || !wallet.goal_date || balance >= wallet.goal) return null;
+  const [y1, m1] = now.split('-').map(Number);
+  const [y2, m2] = wallet.goal_date.split('-').map(Number);
+  const months = Math.max(1, (y2 - y1) * 12 + (m2 - m1));
+  return { perMonth: Math.ceil((wallet.goal - balance) / months), months, late: wallet.goal_date < now };
+}
+
+/** Argent disponible attendu à la fin du mois : soldes courants, plus ce qui est prévu, moins ce qui est dû. */
+export function monthForecast(data, now = today()) {
+  const { wallets, operations, debts, installments, recurring, settings } = data;
+  const main = settings.display_currency;
+  const inMain = (n, currency) => convert(n, currency, main, settings.xof_per_eur);
+  const end = addDays(addMonths(`${now.slice(0, 7)}-01`, 1), -1);
+  const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
+  const spendable = (w) => w && !w.archived && !['savings', 'tontine'].includes(w.kind);
+  const lines = { available: 0, income: 0, expenses: 0, debts: 0, owed: 0, tontines: 0 };
+
+  for (const w of wallets.filter(spendable)) lines.available += inMain(balanceAt(w, operations, now), w.currency);
+  for (const r of recurring.filter((x) => x.next_due <= end)) {
+    const from = byId[r.wallet_id];
+    const to = byId[r.to_wallet_id];
+    if (r.kind === 'income' && spendable(from)) lines.income += inMain(r.amount, from.currency);
+    if (r.kind === 'expense' && spendable(from)) lines.expenses += inMain(r.amount, from.currency);
+    // Mettre de côté retire de l'argent disponible ; les tontines sont comptées à part.
+    if (r.kind === 'transfer' && spendable(from) && to?.kind === 'savings') lines.expenses += inMain(r.amount, from.currency);
+    if (r.kind === 'transfer' && !spendable(from) && from?.kind === 'savings' && spendable(to)) lines.income += inMain(r.to_amount, to.currency);
+  }
+  const debtOf = Object.fromEntries(debts.map((d) => [d.id, d]));
+  for (const i of installments.filter((x) => !x.operation_id && x.due_date <= end)) {
+    const d = debtOf[i.debt_id];
+    lines[d.direction === 'owed' ? 'owed' : 'debts'] += inMain(i.amount, d.currency);
+  }
+  for (const w of wallets.filter((x) => x.tontine && !x.archived)) {
+    const t = tontineStatus(w, operations, now);
+    for (let n = t.count; n < w.tontine.months && tontineDate(w.tontine, n) <= end; n += 1)
+      lines.tontines += inMain(n === t.count ? t.nextAmount : w.tontine.amount, w.currency);
+    if (!t.received && t.takeDate <= end) lines.tontines -= inMain(t.total, w.currency);
+  }
+  lines.end = lines.available + lines.income - lines.expenses - lines.debts + lines.owed - lines.tontines;
+  return lines;
 }

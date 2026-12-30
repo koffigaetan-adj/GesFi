@@ -4,11 +4,15 @@ import '@fontsource-variable/manrope';
 import './styles.css';
 import App from './App.jsx';
 import Intro from './components/Intro.jsx';
+import ErrorScreen from './components/ErrorScreen.jsx';
 import { applyTheme } from './lib/theme.js';
+import './lib/install.js';
 
 applyTheme();
 createRoot(document.getElementById('root')).render(<>
-    <App />
+    <ErrorScreen>
+      <App />
+    </ErrorScreen>
     <Intro />
   </>);
 

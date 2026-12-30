@@ -22,7 +22,7 @@ export default function ManageWallets({ ctx }) {
             <WalletLogo small wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
             <span className="grow">
               <strong>{w.name}{w.archived && ' (archivé)'}</strong>
-              <small>{KINDS[w.kind]} · <span className="num">{format(balanceAt(w, operations), w.currency)}</span></small>
+              <small>{KINDS[w.kind]} · <span className="num">{format(Math.abs(balanceAt(w, operations)), w.currency)}</span>{w.tontine && (balanceAt(w, operations) < 0 ? ' à verser' : ' versé')}{!w.tontine && balanceAt(w, operations) < 0 && ' (négatif)'}</small>
             </span>
             <button type="button" className="icon-btn" onClick={() => setEditing(w)} aria-label={`Modifier ${w.name}`} title="Modifier"><Pencil size={17} /></button>
             <DeleteWallet wallet={w} ctx={ctx} className="icon-btn danger" aria-label={`Supprimer ${w.name}`} title="Supprimer"><Trash2 size={17} /></DeleteWallet>

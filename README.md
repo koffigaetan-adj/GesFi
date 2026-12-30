@@ -68,3 +68,12 @@ cloisonnement des données par utilisateur jusque dans la base.
 | `server/` | API (Hono), authentification, e-mails |
 | `api/` | Point d'entrée Vercel |
 | `database/tables.sql` | Schéma de la base |
+
+## Rappels par e-mail et inscriptions
+
+- `CRON_SECRET` : secret aléatoire, à créer dans Vercel (Production). Vercel appelle `/api/cron/reminders` chaque jour à 7 h UTC. Les tâches planifiées de Vercel ne tournent qu'en production.
+- `ALLOWED_EMAILS` : adresses autorisées à s'inscrire, séparées par des virgules. Vide : tout le monde.
+
+## Installer l'application
+
+Depuis le navigateur : « Installer l'application » (Android, ordinateur) ou « Sur l'écran d'accueil » (iPhone). Disponible sur la version en ligne.

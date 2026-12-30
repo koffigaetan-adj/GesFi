@@ -157,3 +157,22 @@ create table if not exists budget (
   currency text not null check (currency in ('EUR','XOF')),
   primary key (user_id, category)
 );
+
+-- Date visée pour un objectif d'épargne.
+alter table wallet add column if not exists goal_date date;
+
+-- « owe » : je dois ; « owed » : on me doit.
+alter table debt add column if not exists direction text not null default 'owe' check (direction in ('owe','owed'));
+
+-- Rappels par e-mail (désactivés tant qu'on ne les demande pas), un envoi par jour au plus.
+alter table user_settings add column if not exists email_reminders boolean not null default false;
+alter table user_settings add column if not exists last_reminder date;
+
+-- Photo d'un reçu, réduite par l'application avant envoi.
+create table if not exists receipt (
+  operation_id uuid primary key references operation(id) on delete cascade,
+  user_id text not null references "user"(id) on delete cascade,
+  data text not null,
+  foreign key (operation_id, user_id) references operation (id, user_id) on delete cascade
+);
+create index if not exists receipt_user_idx on receipt (user_id);

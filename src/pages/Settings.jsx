@@ -6,6 +6,9 @@ import { applyTheme, getTheme } from '../lib/theme.js';
 import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
 import ManageWallets from '../components/ManageWallets.jsx';
+import ProfileSettings from '../components/ProfileSettings.jsx';
+import AppSettings from '../components/AppSettings.jsx';
+import RestoreSheet, { saveBackup } from '../components/RestoreSheet.jsx';
 import { Alert, Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
 
 export default function Settings({ ctx }) {
@@ -16,13 +19,14 @@ export default function Settings({ ctx }) {
   const [frequency, setFrequency] = useState(settings.check_frequency);
   const [day, setDay] = useState(String(settings.check_day));
   const [remind, setRemind] = useState(String(settings.remind_days));
+  const [byEmail, setByEmail] = useState(!!settings.email_reminders);
   const canNotify = 'Notification' in window;
   const [permission, setPermission] = useState(() => (canNotify ? Notification.permission : 'denied'));
   const next = checkSchedule({ check_frequency: frequency, check_day: Number(day) })?.next;
   // Passer d'un rythme à l'autre propose un jour valable.
   const changeFrequency = (value) => { setFrequency(value); setDay(value === 'weekly' ? '7' : '1'); };
   const saveReminder = () =>
-    ctx.act(() => api('PUT', '/settings', { ...settings, check_frequency: frequency, check_day: Number(day), remind_days: Number(remind) }));
+    ctx.act(() => api('PUT', '/settings', { ...settings, check_frequency: frequency, check_day: Number(day), remind_days: Number(remind), email_reminders: byEmail }));
   const [dialog, setDialog] = useState(null);
   const twoFactor = !!ctx.user.twoFactorEnabled;
 
@@ -35,6 +39,8 @@ export default function Settings({ ctx }) {
 
   return (
     <>
+      <ProfileSettings ctx={ctx} />
+
       <section className="card">
         <h2>Affichage</h2>
         <div className="field"><span>Thème</span>
@@ -63,6 +69,10 @@ export default function Settings({ ctx }) {
               <Select value={day} onChange={setDay} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} />
             </Field>
           )}
+          <label className="check">
+            <input type="checkbox" checked={byEmail} onChange={(e) => setByEmail(e.target.checked)} />
+            Recevoir aussi les rappels par e-mail (un message par jour au plus)
+          </label>
           {canNotify && permission === 'default' && (
             <button type="button" className="btn btn-quiet" onClick={() => Notification.requestPermission().then(setPermission)}>Activer les notifications sur cet appareil</button>
           )}
@@ -84,15 +94,20 @@ export default function Settings({ ctx }) {
 
       <ManageWallets ctx={ctx} />
 
+      <AppSettings />
+
       <section className="card">
         <h2>Mes données</h2>
         <div className="stack">
           <button className="btn btn-quiet" onClick={() => setDialog('report')}>Télécharger un bilan (PDF ou Excel)</button>
+          <button className="btn btn-quiet" onClick={() => saveBackup(ctx.data)}>Sauvegarder mes données</button>
+          <button className="btn btn-quiet" onClick={() => setDialog('restore')}>Restaurer une sauvegarde</button>
           <button className="btn btn-quiet-danger" onClick={() => setDialog('wipe-alert')}>Effacer toutes mes données</button>
           <button className="btn btn-quiet-danger" onClick={() => setDialog('delete-alert')}>Supprimer mon compte</button>
         </div>
       </section>
 
+      {dialog === 'restore' && <RestoreSheet ctx={ctx} onClose={() => setDialog(null)} />}
       {dialog === '2fa' && <TwoFactor enabled={twoFactor} ctx={ctx} onClose={() => setDialog(null)} />}
       {dialog === 'password' && <Password ctx={ctx} onClose={() => setDialog(null)} />}
       {dialog === 'report' && <ReportSheet ctx={ctx} onClose={() => setDialog(null)} />}
@@ -104,7 +119,7 @@ export default function Settings({ ctx }) {
           onConfirm={() => setDialog(dialog === 'wipe-alert' ? 'wipe' : 'delete')}
         >
           <p>{dialog === 'wipe-alert' ? 'Comptes, opérations, dettes, budgets et pointages seront supprimés.' : 'Votre compte et toutes vos données seront supprimés.'}</p>
-          <p>C’est définitif. Téléchargez d’abord un bilan si vous voulez en garder une trace.</p>
+          <p>C’est définitif. Faites d’abord une sauvegarde si vous voulez pouvoir revenir en arrière.</p>
         </Alert>
       )}
       {dialog === 'wipe' && <Wipe ctx={ctx} onClose={() => setDialog(null)} />}

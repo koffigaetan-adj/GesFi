@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
-import { convert, format, formatDay, today } from '../lib/money.js';
+import { Download, Upload } from 'lucide-react';
+import { convert, format, formatDay, today, monthOption } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
+import ImportSheet from '../components/ImportSheet.jsx';
 import { Empty, Input, Segmented, Select } from '../components/ui.jsx';
 import { OperationList } from '../components/lists.jsx';
 import { OperationForm, walletOptions } from '../components/forms.jsx';
@@ -14,6 +15,7 @@ export default function Operations({ ctx }) {
   const [search, setSearch] = useState('');
   const [report, setReport] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [importing, setImporting] = useState(false);
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
 
   const needle = search.trim().toLowerCase();
@@ -34,7 +36,12 @@ export default function Operations({ ctx }) {
     <>
       <div className="filters">
         <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'Tout'], ['income', 'Entrées'], ['expense', 'Sorties'], ['transfer', 'Virements']]} />
-        <Input type="month" value={month} onChange={setMonth} aria-label="Mois" />
+        <Select
+          value={month}
+          onChange={setMonth}
+          aria-label="Mois"
+          options={[['', 'Tous les mois'], ...[...new Set([today(), ...operations.map((o) => o.occurred_on)].map((d) => d.slice(0, 7)))].sort().reverse().map(monthOption)]}
+        />
         <Select value={walletId} onChange={setWallet} aria-label="Compte" options={[['', 'Tous les comptes'], ...walletOptions(wallets, wallets.map((w) => w.id))]} />
         <Input type="search" value={search} onChange={setSearch} placeholder="Rechercher" aria-label="Rechercher" />
       </div>
@@ -51,7 +58,9 @@ export default function Operations({ ctx }) {
         <Empty title="Aucune opération ici">Changez les filtres ou ajoutez une opération avec le bouton +.</Empty>
       )}
       <button className="btn btn-quiet" onClick={() => setReport(true)}><Download size={17} />Bilan PDF ou Excel</button>
+      <button className="btn btn-quiet" onClick={() => setImporting(true)}><Upload size={17} />Importer un relevé (CSV)</button>
       {report && <ReportSheet ctx={ctx} onClose={() => setReport(false)} />}
+      {importing && <ImportSheet ctx={ctx} onClose={() => setImporting(false)} />}
       {editing && <OperationForm operation={editing} ctx={ctx} onClose={() => setEditing(null)} />}
     </>
   );

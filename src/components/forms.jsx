@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert } from '../lib/money.js';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate, monthOption } from '../lib/money.js';
 import { Alert, Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
 import WalletLogo from './WalletLogo.jsx';
 import { BANKS, BANK_GROUPS } from '../data/banks.js';
+import { enqueue, isOffline } from '../lib/offline.js';
+import ReceiptField, { sendReceipt } from './ReceiptField.jsx';
 
 const str = (n) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
 const need = (text, message = 'Montant invalide.') => {
@@ -32,15 +34,23 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
     goal: str(wallet?.goal),
     amount: str(wallet?.tontine?.amount),
     months: String(wallet?.tontine?.months ?? 10),
-    start: wallet?.tontine?.start || today().slice(0, 7),
+    goal_date: wallet?.goal_date || '',
+    freq: wallet?.tontine?.freq || 'month',
+    start: wallet?.tontine?.freq && wallet.tontine.freq !== 'month' ? today().slice(0, 7) : wallet?.tontine?.start || today().slice(0, 7),
+    startDay: wallet?.tontine?.freq && wallet.tontine.freq !== 'month' ? wallet.tontine.start : today(),
     take: String(wallet?.tontine?.take ?? 1),
     day: String(wallet?.tontine?.day ?? 5),
     before: String(wallet?.tontine?.before ?? 0),
     received: wallet?.tontine?.received ?? false,
   }));
   const isTontine = f.kind === 'tontine';
-  const months = Math.min(120, Math.max(1, Number(f.months) || 1));
-  const takeOptions = Array.from({ length: months }, (_, i) => [String(i + 1), formatDay(addMonths(`${f.start || today().slice(0, 7)}-01`, i), { month: 'long', year: 'numeric' })]);
+  const months = Math.min(400, Math.max(1, Number(f.months) || 1));
+  const monthly = f.freq === 'month';
+  const plan = { freq: f.freq, start: monthly ? f.start || today().slice(0, 7) : f.startDay || today(), day: Number(f.day) || 1 };
+  const takeOptions = Array.from({ length: months }, (_, i) => [
+    String(i + 1),
+    formatDay(tontineDate(plan, i), monthly ? { month: 'long', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+  ]);
   // Avec un historique, la devise est figée.
   const locked = !!wallet && (
     ctx.data.operations.some((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id) ||
@@ -63,8 +73,9 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
 
   const tontine = () => ({
     amount: need(f.amount, 'Cotisation invalide.'),
+    freq: f.freq,
     months,
-    start: f.start,
+    start: plan.start,
     take: Math.min(Number(f.take), months),
     day: Math.min(31, Math.max(1, Number(f.day) || 1)),
     before: Math.min(months, Math.max(0, Number(f.before) || 0)),
@@ -80,6 +91,7 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
         initial_balance: isTontine ? 0 : need(f.initial_balance || '0'),
         tontine: isTontine ? tontine() : null,
         goal: f.kind === 'savings' && f.goal ? need(f.goal, 'Objectif invalide.') : null,
+        goal_date: f.kind === 'savings' && f.goal ? f.goal_date || null : null,
       };
       if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, currency: f.currency, archived });
       else await api('POST', '/wallets', { ...payload, currency: f.currency, parent_id: parent?.id ?? null });
@@ -117,22 +129,36 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
         )}
         {isTontine && (
           <>
+            <Field label="Rythme"><Select value={f.freq} onChange={up('freq')} options={[['month', 'Chaque mois'], ['week', 'Chaque semaine'], ['day', 'Chaque jour']]} /></Field>
             <div className="row">
-              <Field label="Cotisation par mois"><Amount value={f.amount} onChange={up('amount')} required /></Field>
-              <Field label="Nombre de mois"><Input type="number" min="1" max="120" value={f.months} onChange={up('months')} required /></Field>
+              <Field label="Montant d’une cotisation"><Amount value={f.amount} onChange={up('amount')} required /></Field>
+              <Field label="Nombre de cotisations"><Input type="number" min="1" max="400" value={f.months} onChange={up('months')} required /></Field>
             </div>
-            <div className="row">
-              <Field label="Premier mois"><Input type="month" value={f.start} onChange={up('start')} required /></Field>
-              <Field label="Jour de paiement"><Input type="number" min="1" max="31" value={f.day} onChange={up('day')} required /></Field>
-            </div>
-            <Field label="Mois où je prends la somme"><Select value={f.take} onChange={up('take')} options={takeOptions} /></Field>
-            <Field label="Mois déjà payés avant aujourd’hui" hint="Laissez 0 si la tontine commence.">
+            {monthly ? (
+              <div className="row">
+                <Field label="Premier mois"><Select
+                    value={plan.start}
+                    onChange={up('start')}
+                    options={[...new Set([plan.start, ...Array.from({ length: 61 }, (_, i) => addMonths(`${today().slice(0, 7)}-01`, i - 36).slice(0, 7))])].sort().map(monthOption)}
+                  /></Field>
+                <Field label="Jour de paiement"><Input type="number" min="1" max="31" value={f.day} onChange={up('day')} required /></Field>
+              </div>
+            ) : (
+              <Field label="Date de la première cotisation"><Input type="date" value={f.startDay} onChange={up('startDay')} required /></Field>
+            )}
+            <Field label={monthly ? 'Mois où je prends la somme' : 'Tour où je prends la somme'}><Select value={f.take} onChange={up('take')} options={takeOptions} /></Field>
+            <Field label="Cotisations déjà payées avant aujourd’hui" hint="Laissez 0 si la tontine commence.">
               <Input type="number" min="0" max={months} value={f.before} onChange={up('before')} />
             </Field>
             <label className="check"><input type="checkbox" checked={f.received} onChange={(e) => up('received')(e.target.checked)} />J’ai déjà reçu la somme</label>
           </>
         )}
-        {f.kind === 'savings' && <Field label="Objectif d’épargne (facultatif)"><Amount value={f.goal} onChange={up('goal')} /></Field>}
+        {f.kind === 'savings' && (
+          <div className="row">
+            <Field label="Objectif (facultatif)"><Amount value={f.goal} onChange={up('goal')} /></Field>
+            <Field label="Pour quand ?"><Input type="date" value={f.goal_date} onChange={up('goal_date')} min={today()} /></Field>
+          </div>
+        )}
       </Form>
       {wallet && (
         <div className="danger-row">
@@ -193,6 +219,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
   const from = wallets.find((w) => w.id === f.wallet_id);
   const to = wallets.find((w) => w.id === f.to_wallet_id);
   const transfer = f.kind === 'transfer';
+  const [receipt, setReceipt] = useState(null); // photo choisie, envoyée après l'opération
   const cross = transfer && to && from && to.currency !== from.currency;
   const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const unit = (w) => (w?.currency === 'XOF' ? 'FCFA' : '€');
@@ -229,7 +256,24 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
         to_wallet_id: transfer ? f.to_wallet_id || null : null,
         category: transfer ? '' : f.category || categories[0],
       };
-      await api(operation ? 'PUT' : 'POST', operation ? `/operations/${operation.id}` : '/operations', payload);
+      if (operation) await api('PUT', `/operations/${operation.id}`, payload);
+      else {
+        payload.id = crypto.randomUUID();
+        try {
+          await api('POST', '/operations', payload);
+        } catch (err) {
+          if (!isOffline(err)) throw err;
+          enqueue(ctx.user.id, payload);
+          return `Gardé sur cet appareil : envoi au retour du réseau${receipt ? ' (sans la photo)' : ''}`;
+        }
+      }
+      if (receipt && f.kind === 'expense') {
+        try {
+          await sendReceipt(operation?.id ?? payload.id, receipt);
+        } catch {
+          return 'Enregistré, mais la photo n’a pas été envoyée';
+        }
+      }
     }, onClose);
 
   function suggest() {
@@ -261,6 +305,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
           <Field label="Catégorie"><Select value={f.category || categories[0]} onChange={up('category')} options={categories.map((c) => [c, c])} /></Field>
         )}
         {budgetHint()}
+        {f.kind === 'expense' && <ReceiptField operation={operation} value={receipt} onChange={setReceipt} ctx={ctx} />}
         <div className="row">
           <Field label="Libellé (facultatif)"><Input value={f.label} onChange={up('label')} maxLength={120} /></Field>
           <Field label="Date"><Input type="date" value={f.occurred_on} onChange={up('occurred_on')} max={today()} required /></Field>
@@ -275,7 +320,8 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
   );
 }
 
-export function DebtForm({ debt, onClose, ctx }) {
+export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
+  const owed = (debt?.direction || direction) === 'owed';
   const [f, set] = useState({
     label: debt?.label || '', creditor: debt?.creditor || '', note: debt?.note || '', currency: debt?.currency || 'EUR',
     amount: '', mode: 'total', count: '1', first: today(),
@@ -302,14 +348,14 @@ export function DebtForm({ debt, onClose, ctx }) {
       const base = { label: f.label, creditor: f.creditor, note: f.note };
       if (debt) return api('PUT', `/debts/${debt.id}`, base);
       if (!plan.length || plan.some((p) => p.amount <= 0)) throw new Error('Montant invalide.');
-      return api('POST', '/debts', { ...base, currency: f.currency, installments: plan });
+      return api('POST', '/debts', { ...base, direction, currency: f.currency, installments: plan });
     }, onClose);
 
   return (
-    <Sheet title={debt ? 'Modifier la dette' : 'Nouvelle dette'} onClose={onClose}>
+    <Sheet title={debt ? 'Modifier' : owed ? 'On me doit' : 'Nouvelle dette'} onClose={onClose}>
       <Form onSubmit={save} submit="Enregistrer">
         <Field label="Intitulé"><Input value={f.label} onChange={up('label')} required maxLength={120} autoFocus /></Field>
-        <Field label="À qui ? (facultatif)"><Input value={f.creditor} onChange={up('creditor')} maxLength={60} /></Field>
+        <Field label={owed ? 'Qui vous doit ? (facultatif)' : 'À qui ? (facultatif)'}><Input value={f.creditor} onChange={up('creditor')} maxLength={60} /></Field>
         {!debt && (
           <>
             <Segmented label="Saisie du montant" value={f.mode} onChange={up('mode')} options={[['total', 'Montant total'], ['each', 'Par échéance']]} />
@@ -390,17 +436,17 @@ export function PayForm({ installment, debt, onClose, ctx }) {
     );
 
   return (
-    <Sheet title={`Régler : ${debt.label}`} onClose={onClose}>
+    <Sheet title={`${debt.direction === 'owed' ? 'Encaisser' : 'Régler'} : ${debt.label}`} onClose={onClose}>
       {!options.length ? (
-        <p>Créez d’abord un compte pour indiquer d’où part l’argent.</p>
+        <p>Créez d’abord un compte pour ce paiement.</p>
       ) : (
-        <Form onSubmit={pay} submit="Confirmer le paiement">
-          <Field label="Depuis quel compte ?"><Select value={walletId} onChange={setWallet} options={options} /></Field>
+        <Form onSubmit={pay} submit={debt.direction === 'owed' ? 'Confirmer la réception' : 'Confirmer le paiement'}>
+          <Field label={debt.direction === 'owed' ? 'Reçu sur quel compte ?' : 'Depuis quel compte ?'}><Select value={walletId} onChange={setWallet} options={options} /></Field>
           <Field label={`Montant réglé (${debt.currency === 'XOF' ? 'FCFA' : '€'})`} hint="Moins que l’échéance : le reste reste à payer.">
             <Amount value={settled} onChange={setSettled} required />
           </Field>
           {cross && (
-            <Field label={`Montant débité du compte (${wallet.currency === 'XOF' ? 'FCFA' : '€'})`}>
+            <Field label={`Montant sur ce compte (${wallet.currency === 'XOF' ? 'FCFA' : '€'})`}>
               <Amount value={debited} onChange={setDebited} placeholder={str(suggestion)} />
             </Field>
           )}

@@ -1,4 +1,6 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
+import { AVATAR_IDS } from '../src/lib/avatars.js';
 import { twoFactor } from 'better-auth/plugins';
 import { pool } from './db.js';
 import { sendActionMail } from './mail.js';
@@ -10,6 +12,14 @@ if (!secret || secret.length < 32) throw new Error('BETTER_AUTH_SECRET manquant 
 const vercelHost =
   process.env.VERCEL_ENV === 'preview' ? process.env.VERCEL_BRANCH_URL : process.env.VERCEL_PROJECT_PRODUCTION_URL;
 const baseURL = process.env.BETTER_AUTH_URL || (vercelHost ? `https://${vercelHost}` : 'http://localhost:5173');
+
+export const appURL = baseURL;
+
+// ALLOWED_EMAILS (adresses séparées par des virgules) ferme l'inscription aux autres. Vide : ouverte.
+const allowed = (process.env.ALLOWED_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
+
+// L'image du profil n'est jamais une adresse libre : seulement un des avatars proposés.
+const avatar = (value) => (AVATAR_IDS.includes(value) ? value : null);
 
 // Durée de validité des liens envoyés par e-mail.
 const LINK_MINUTES = 30;
@@ -58,8 +68,22 @@ export const auth = betterAuth({
   user: { deleteUser: { enabled: true } },
   databaseHooks: {
     user: {
-      create: { before: async (user) => ({ data: { ...user, name: shortName(user.name) } }) },
-      update: { before: async (user) => ({ data: user.name === undefined ? user : { ...user, name: shortName(user.name) } }) },
+      create: {
+        before: async (user) => {
+          if (allowed.length && !allowed.includes(user.email.toLowerCase()))
+            throw new APIError('FORBIDDEN', { message: 'Les inscriptions ne sont pas ouvertes pour cette adresse.' });
+          return { data: { ...user, name: shortName(user.name), image: avatar(user.image) } };
+        },
+      },
+      update: {
+        before: async (user) => ({
+          data: {
+            ...user,
+            ...(user.name !== undefined && { name: shortName(user.name) }),
+            ...(user.image !== undefined && { image: avatar(user.image) }),
+          },
+        }),
+      },
     },
   },
   session: { expiresIn: 60 * 60 * 24 * 14, updateAge: 60 * 60 * 24 },

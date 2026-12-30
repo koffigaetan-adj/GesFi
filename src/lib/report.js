@@ -1,4 +1,4 @@
-import { KINDS, addDays, balanceAt, convert, format, formatDay, today } from './money.js';
+import { KINDS, addDays, convert, heldBalance, tontineOwed, format, formatDay, today, tontineStatus } from './money.js';
 
 const TYPES = { income: 'Entrée', expense: 'Sortie', transfer: 'Virement', adjustment: 'Écart de pointage' };
 const UNITS = { EUR: 'euros', XOF: 'francs CFA' };
@@ -19,8 +19,8 @@ export function buildReport(data, { from, to, title }) {
       name: w.parent_id && byId[w.parent_id] ? `${byId[w.parent_id].name} › ${w.name}` : w.name,
       kind: KINDS[w.kind],
       currency: w.currency,
-      start: balanceAt(w, operations, addDays(from, -1)),
-      end: balanceAt(w, operations, end),
+      start: heldBalance(w, operations, addDays(from, -1)),
+      end: heldBalance(w, operations, end),
       archived: w.archived,
     }))
     .filter((a) => !a.archived || a.start || a.end);
@@ -59,10 +59,20 @@ export function buildReport(data, { from, to, title }) {
       amount: o.kind === 'expense' ? -o.amount : o.amount,
       currency: byId[o.wallet_id].currency,
     })),
-    debts: debts.map((d) => {
+    debts: [...wallets.filter((w) => tontineOwed(w, operations) > 0).map((w) => ({
+      sens: 'Je dois',
+      label: w.name,
+      creditor: 'Tontine',
+      currency: w.currency,
+      total: round(w.tontine.amount * w.tontine.months),
+      paid: round(w.tontine.amount * w.tontine.months - tontineOwed(w, operations)),
+      left: round(tontineOwed(w, operations)),
+      next: tontineStatus(w, operations).nextDue || '',
+    })), ...debts.map((d) => {
       const own = installments.filter((i) => i.debt_id === d.id);
       const sum = (list) => round(list.reduce((s, i) => s + i.amount, 0));
       return {
+        sens: d.direction === 'owed' ? 'On me doit' : 'Je dois',
         label: d.label,
         creditor: d.creditor,
         currency: d.currency,
@@ -71,7 +81,7 @@ export function buildReport(data, { from, to, title }) {
         left: sum(own.filter((i) => !i.operation_id)),
         next: own.filter((i) => !i.operation_id).map((i) => i.due_date).sort()[0] || '',
       };
-    }),
+    })],
   };
 }
 
@@ -123,11 +133,11 @@ export async function downloadExcel(report) {
     },
     {
       sheet: 'Dettes',
-      columns: widths(28, 22, 16, 16, 16, 18),
+      columns: widths(14, 28, 22, 16, 16, 16, 18),
       stickyRowsCount: 1,
       data: [
-        head('Dette', 'Créancier', 'Total', 'Payé', 'Reste', 'Prochaine échéance'),
-        ...report.debts.map((d) => [text(d.label), text(d.creditor), money(d.total, d.currency), money(d.paid, d.currency), money(d.left, d.currency), date(d.next)]),
+        head('Sens', 'Intitulé', 'Personne', 'Total', 'Payé', 'Reste', 'Prochaine échéance'),
+        ...report.debts.map((d) => [text(d.sens), text(d.label), text(d.creditor), money(d.total, d.currency), money(d.paid, d.currency), money(d.left, d.currency), date(d.next)]),
       ],
     },
   ];
@@ -176,8 +186,8 @@ export async function downloadPdf(report) {
   table('Opérations', ['Date', 'Type', 'Compte', 'Détail', 'Montant'],
     report.operations.map((o) => [formatDay(o.date, { day: '2-digit', month: '2-digit', year: 'numeric' }), o.type, o.to ? `${o.account} > ${o.to}` : o.account, [o.category, o.label].filter(Boolean).join(' · '), cash(o.amount, o.currency)]), [4]);
   if (report.debts.length)
-    table('Dettes (situation actuelle)', ['Dette', 'Total', 'Payé', 'Reste', 'Prochaine échéance'],
-      report.debts.map((d) => [d.creditor ? `${d.label} (${d.creditor})` : d.label, cash(d.total, d.currency), cash(d.paid, d.currency), cash(d.left, d.currency), d.next ? formatDay(d.next) : 'Soldée']), [1, 2, 3]);
+    table('Dettes et prêts (situation actuelle)', ['Intitulé', 'Total', 'Payé', 'Reste', 'Prochaine échéance'],
+      report.debts.map((d) => [`${d.sens} : ${d.creditor ? `${d.label} (${d.creditor})` : d.label}`, cash(d.total, d.currency), cash(d.paid, d.currency), cash(d.left, d.currency), d.next ? formatDay(d.next) : 'Soldée']), [1, 2, 3]);
 
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i += 1) {

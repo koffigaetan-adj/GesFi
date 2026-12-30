@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Download, HandCoins, PiggyBank } from 'lucide-react';
 import ReportSheet from '../components/ReportSheet.jsx';
-import { addDays, addMonths, balanceAt, convert, format, formatDay, today, weeklyDates, KINDS } from '../lib/money.js';
+import { addDays, addMonths, balanceAt, convert, format, formatDay, today, weeklyDates, monthForecast, heldBalance, tontineOwed, KINDS } from '../lib/money.js';
 import { HBars, MonthBars } from '../components/Bars.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
 import { Count, Empty } from '../components/ui.jsx';
@@ -25,10 +25,9 @@ export default function Overview({ ctx }) {
     );
 
   const sum = (list, date) =>
-    list.reduce((s, w) => s + convert(balanceAt(w, operations, date), w.currency, main, rate), 0);
+    list.reduce((s, w) => s + convert(heldBalance(w, operations, date), w.currency, main, rate), 0);
   const total = sum(active);
-  const savings =
-    sum(active.filter((w) => w.kind === 'savings')) + sum(active.filter((w) => w.kind === 'tontine' && balanceAt(w, operations) > 0));
+  const savings = sum(active.filter((w) => w.kind === 'savings' || w.kind === 'tontine'));
 
   const month = today().slice(0, 7);
   const currencyOf = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
@@ -58,7 +57,8 @@ export default function Overview({ ctx }) {
 
   const debtOf = Object.fromEntries(debts.map((d) => [d.id, d]));
   const open = installments.filter((i) => !i.operation_id);
-  const owed = open.reduce((s, i) => s + convert(i.amount, debtOf[i.debt_id].currency, main, rate), 0);
+  const forecast = monthForecast(ctx.data);
+  const owed = active.reduce((s, w) => s + convert(tontineOwed(w, operations), w.currency, main, rate), 0) + open.filter((i) => debtOf[i.debt_id].direction !== 'owed').reduce((s, i) => s + convert(i.amount, debtOf[i.debt_id].currency, main, rate), 0);
   const soon = open.filter((i) => i.due_date <= addDays(today(), 30)).slice(0, 5);
 
   const history = weeklyDates(wallets, operations).map((date) => ({ date, value: sum(active, date) }));
@@ -86,6 +86,23 @@ export default function Overview({ ctx }) {
           </div>
         ))}
       </div>
+
+      <section className="card wide forecast">
+        <h2>Prévision de fin de mois</h2>
+        <p className={`big num ${forecast.end < 0 ? 'neg' : ''}`}>{format(forecast.end, main)}</p>
+        <dl className="pairs">
+          {[
+            ['Disponible aujourd’hui (hors épargne et tontines)', forecast.available],
+            ['Entrées prévues', forecast.income],
+            ['Sorties et mises de côté prévues', -forecast.expenses],
+            ['Dettes à régler', -forecast.debts],
+            ['Ce qu’on doit vous rendre', forecast.owed],
+            [forecast.tontines < 0 ? 'Tontine à recevoir' : 'Cotisations de tontine', -forecast.tontines],
+          ].filter(([, value], i) => i === 0 || Math.abs(value) > 0.001).map(([label, value]) => (
+            <div key={label}><dt>{label}</dt><dd className="num">{format(value, main)}</dd></div>
+          ))}
+        </dl>
+      </section>
 
       <button className="btn btn-quiet wide" onClick={() => setReport(true)}><Download size={17} />Télécharger un bilan (PDF ou Excel)</button>
       {report && <ReportSheet ctx={ctx} onClose={() => setReport(false)} />}

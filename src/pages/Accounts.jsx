@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { KINDS, balanceAt, convert, effect, format, formatDay, tontineStatus, weeklyDates } from '../lib/money.js';
+import { KINDS, balanceAt, convert, effect, format, formatDay, goalPlan, heldBalance, tontineOwed, tontineStatus, weeklyDates } from '../lib/money.js';
 import { Empty, Sheet } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
@@ -28,13 +28,18 @@ export default function Accounts({ ctx }) {
           <WalletLogo small={child} wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
           <span className="grow">
             <strong>{w.name}{w.archived && ' (archivé)'}</strong>
-            <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}{w.tontine ? ` · ${tontineStatus(w, operations).count} / ${w.tontine.months} mois payés` : ''}</small>
+            <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}{w.tontine ? ` · ${tontineStatus(w, operations).count} / ${w.tontine.months} cotisations` : ''}</small>
+            {goalPlan(w, balance) && <small>{goalPlan(w, balance).late ? 'Date dépassée' : `${format(goalPlan(w, balance).perMonth, w.currency)} par mois jusqu’au ${formatDay(w.goal_date)}`}</small>}
             {w.tontine && <progress max={w.tontine.months} value={tontineStatus(w, operations).count} />}
             {w.goal > 0 && <progress max={w.goal} value={Math.max(0, balance)} />}
           </span>
           <span className="amounts">
-            <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
-            {w.currency !== main && <small className="num">≈ {format(convert(balance, w.currency, main, settings.xof_per_eur), main)}</small>}
+            {w.tontine ? (
+              <><span className="num">{format(Math.abs(balance), w.currency)}</span><small>{balance < 0 ? 'à verser' : 'versé'}</small></>
+            ) : (
+              <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
+            )}
+            {w.currency !== main && <small className="num">≈ {format(convert(Math.abs(balance), w.currency, main, settings.xof_per_eur) * (w.tontine ? 1 : Math.sign(balance) || 1), main)}</small>}
           </span>
         </button>
       </li>
@@ -66,7 +71,7 @@ export default function Accounts({ ctx }) {
           const subs = visible.filter((s) => s.parent_id === root.id);
           const total = [root, ...subs]
             .filter((w) => !w.archived)
-            .reduce((s, w) => s + convert(balanceAt(w, operations), w.currency, main, settings.xof_per_eur), 0);
+            .reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings.xof_per_eur), 0);
           return (
             <section className="card" key={root.id}>
               <ul className="list">{[row(root, false), ...subs.map((s) => row(s, true))]}</ul>
@@ -78,22 +83,28 @@ export default function Accounts({ ctx }) {
 
       {selected && !form && !editing && !money && (
         <Sheet title={selected.name} onClose={() => setOpen(null)}>
-          <p className="big num">{format(balanceAt(selected, operations), selected.currency)}</p>
-          {selected.currency !== main && (
+          {!selected.tontine && <p className="big num">{format(balanceAt(selected, operations), selected.currency)}</p>}
+          {selected.tontine && (
+            <>
+              <p className="hint">{tontineOwed(selected, operations) > 0 ? 'Il vous reste à verser' : 'Déjà versé'}</p>
+              <p className="big num">{format(Math.abs(balanceAt(selected, operations)), selected.currency)}</p>
+            </>
+          )}
+          {!selected.tontine && selected.currency !== main && (
             <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings.xof_per_eur), main)}</p>
           )}
           {selected.tontine && <Tontine wallet={selected} ctx={ctx} onPay={() => setMoney({ wallet: selected, mode: 'pay' })} onReceive={() => setMoney({ wallet: selected, mode: 'receive' })} />}
-          <div className="toolbar">
+          {!selected.tontine && <div className="toolbar">
             <button className="btn btn-primary" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'income' }); }}>Entrée</button>
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id }); }}>Sortie</button>
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'transfer' }); }}>Virement</button>
             {!selected.parent_id && <button className="btn btn-quiet" onClick={() => setForm({ parent: selected })}>+ Sous-compte</button>}
-          </div>
-          <Chart
+          </div>}
+          {!selected.tontine && <Chart
             currency={selected.currency}
             label={`Évolution du solde de ${selected.name}`}
             points={weeklyDates([selected], operations.filter((o) => effect(o, selected.id))).map((date) => ({ date, value: balanceAt(selected, operations, date) }))}
-          />
+          />}
           {checks.some((c) => c.wallet_id === selected.id) && (
             <>
               <h3>Pointages</h3>
