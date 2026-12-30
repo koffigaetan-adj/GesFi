@@ -485,9 +485,13 @@ progress.over::-moz-progress-bar { background: var(--neg); }
 @keyframes alert-in { from { opacity: 0; transform: scale(.85); } }
 @media (prefers-reduced-motion: reduce) { .alert { animation: none; } }
 
-/* Comptes : modifier et supprimer sur chaque ligne */
-.list li.account { display: flex; align-items: center; gap: 4px; }
-.list li.account:not(.inst) > button { flex: 1; width: auto; min-width: 0; }
-.row-actions { display: flex; flex-direction: column; flex: none; }
-.row-actions .icon-btn { width: 36px; height: 34px; color: var(--muted); }
-.row-actions .icon-btn.danger { color: var(--neg); }
+/* Paramétrage des comptes (Réglages) */
+.list li.manage { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 0; }
+.list li.manage.child { padding-left: 22px; }
+.list li.manage > button.icon-btn { width: 42px; min-height: 42px; height: 42px; flex: none; justify-content: center; gap: 0; padding: 0; border: 1px solid var(--line); color: var(--muted); }
+.list li.manage > button.icon-btn.danger { color: var(--neg); }
+
+/* Tontine */
+.tontine { margin: 6px 0 14px; }
+.tontine .pairs { margin-bottom: 12px; }
+.tontine .pairs dd { font-weight: 750; text-align: right; }

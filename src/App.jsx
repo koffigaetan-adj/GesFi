@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Menu, Plus, Repeat, Settings as Gear, Wallet } from 'lucide-react';
 import { authClient } from './lib/auth.js';
 import { api } from './lib/api.js';
-import { budgetStatus, checkDue, checkSchedule, format, formatDay, today, urgentInstallments } from './lib/money.js';
+import { addDays, budgetStatus, checkDue, checkSchedule, format, formatDay, today, tontineStatus, urgentInstallments } from './lib/money.js';
 import Planned from './pages/Planned.jsx';
 import Auth from './pages/Auth.jsx';
 import Overview from './pages/Overview.jsx';
@@ -135,6 +135,11 @@ function Shell({ user, path, go }) {
   const urgent = urgentInstallments(data);
   const toConfirm = data.recurring.filter((r) => r.next_due <= today());
   const alerts = budgetStatus(data).filter((b) => b.level !== 'ok');
+  const tontines = data.wallets
+    .filter((w) => w.tontine && !w.archived)
+    .map((w) => ({ wallet: w, ...tontineStatus(w, data.operations) }));
+  const toPay = tontines.filter((t) => t.nextDue && t.nextDue <= addDays(today(), data.settings.remind_days));
+  const toReceive = tontines.filter((t) => t.toReceive);
   const showIn = (display_currency) =>
     api('PUT', '/settings', { ...data.settings, display_currency }).then(load).catch(ctx.fail);
 
@@ -184,6 +189,17 @@ function Shell({ user, path, go }) {
             <strong>{urgent.length > 1 ? `${urgent.length} échéances à régler` : 'Échéance à régler'}</strong>
             {urgent.slice(0, 3).map((i) => (
               <span key={i.id}>{debtOf[i.debt_id].label} : {format(i.amount, debtOf[i.debt_id].currency)}, {i.due_date < today() ? 'en retard depuis le' : 'le'} {formatDay(i.due_date, { day: 'numeric', month: 'long' })}</span>
+            ))}
+          </button>
+        )}
+        {(toPay.length > 0 || toReceive.length > 0) && route !== '/comptes' && (
+          <button className="callout" onClick={() => go('/comptes')}>
+            <strong>Tontine</strong>
+            {toPay.map((t) => (
+              <span key={t.wallet.id}>{t.wallet.name} : {format(t.nextAmount, t.wallet.currency)} à payer {t.nextDue < today() ? 'depuis le' : 'le'} {formatDay(t.nextDue, { day: 'numeric', month: 'long' })}</span>
+            ))}
+            {toReceive.map((t) => (
+              <span key={`r${t.wallet.id}`}>{t.wallet.name} : c’est votre mois, {format(t.total, t.wallet.currency)} à recevoir</span>
             ))}
           </button>
         )}

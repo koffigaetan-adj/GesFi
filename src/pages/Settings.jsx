@@ -5,6 +5,7 @@ import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
 import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
+import ManageWallets from '../components/ManageWallets.jsx';
 import { Alert, Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
 
 export default function Settings({ ctx }) {
@@ -80,6 +81,8 @@ export default function Settings({ ctx }) {
           <button className="btn btn-quiet-danger" onClick={() => authClient.signOut().then(() => ctx.go('/'))}>Se déconnecter</button>
         </div>
       </section>
+
+      <ManageWallets ctx={ctx} />
 
       <section className="card">
         <h2>Mes données</h2>

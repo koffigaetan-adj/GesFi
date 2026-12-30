@@ -27,5 +27,6 @@ function devApi() {
 export default defineConfig(({ mode }) => {
   // Une variable déjà posée (base locale, rechargement) n'est pas écrasée par une valeur vide de .env.
   for (const [key, value] of Object.entries(loadEnv(mode, process.cwd(), ''))) if (value) process.env[key] = value;
-  return { plugins: [react(), devApi()], server: { host: true, port: 5173 } };
+  return { plugins: [react(), devApi()], // La base locale et les secrets ne sont jamais servis comme des fichiers.
+    server: { port: 5173, fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.data/**'] } } };
 });

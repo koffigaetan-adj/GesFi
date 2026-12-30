@@ -27,7 +27,8 @@ export default function Overview({ ctx }) {
   const sum = (list, date) =>
     list.reduce((s, w) => s + convert(balanceAt(w, operations, date), w.currency, main, rate), 0);
   const total = sum(active);
-  const savings = sum(active.filter((w) => w.kind === 'savings'));
+  const savings =
+    sum(active.filter((w) => w.kind === 'savings')) + sum(active.filter((w) => w.kind === 'tontine' && balanceAt(w, operations) > 0));
 
   const month = today().slice(0, 7);
   const currencyOf = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));

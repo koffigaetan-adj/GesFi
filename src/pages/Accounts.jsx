@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { KINDS, balanceAt, convert, effect, format, formatDay, weeklyDates } from '../lib/money.js';
+import { Plus } from 'lucide-react';
+import { KINDS, balanceAt, convert, effect, format, formatDay, tontineStatus, weeklyDates } from '../lib/money.js';
 import { Empty, Sheet } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
-import { DeleteWallet, OperationForm, WalletForm } from '../components/forms.jsx';
+import Tontine, { TontineMoney } from '../components/Tontine.jsx';
+import { OperationForm, WalletForm } from '../components/forms.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
 
 export default function Accounts({ ctx }) {
@@ -12,6 +13,7 @@ export default function Accounts({ ctx }) {
   const [openId, setOpen] = useState(null);
   const [form, setForm] = useState(null); // { wallet?, parent? }
   const [editing, setEditing] = useState(null);
+  const [money, setMoney] = useState(null); // cotisation ou réception d’une tontine
   const [showArchived, setShowArchived] = useState(false);
   const selected = wallets.find((w) => w.id === openId);
   const main = settings.display_currency;
@@ -21,12 +23,13 @@ export default function Accounts({ ctx }) {
   const row = (w, child) => {
     const balance = balanceAt(w, operations);
     return (
-      <li key={w.id} className={child ? 'account child' : 'account'}>
+      <li key={w.id} className={child ? 'child' : ''}>
         <button onClick={() => setOpen(w.id)}>
           <WalletLogo small={child} wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
           <span className="grow">
             <strong>{w.name}{w.archived && ' (archivé)'}</strong>
-            <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}</small>
+            <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}{w.tontine ? ` · ${tontineStatus(w, operations).count} / ${w.tontine.months} mois payés` : ''}</small>
+            {w.tontine && <progress max={w.tontine.months} value={tontineStatus(w, operations).count} />}
             {w.goal > 0 && <progress max={w.goal} value={Math.max(0, balance)} />}
           </span>
           <span className="amounts">
@@ -34,10 +37,6 @@ export default function Accounts({ ctx }) {
             {w.currency !== main && <small className="num">≈ {format(convert(balance, w.currency, main, settings.xof_per_eur), main)}</small>}
           </span>
         </button>
-        <div className="row-actions">
-          <button type="button" className="icon-btn" onClick={() => setForm({ wallet: w })} aria-label={`Modifier ${w.name}`} title="Modifier"><Pencil size={17} /></button>
-          <DeleteWallet wallet={w} ctx={ctx} className="icon-btn danger" aria-label={`Supprimer ${w.name}`} title="Supprimer"><Trash2 size={17} /></DeleteWallet>
-        </div>
       </li>
     );
   };
@@ -46,6 +45,7 @@ export default function Accounts({ ctx }) {
     <>
       <div className="toolbar">
         <button className="btn btn-primary" onClick={() => setForm({})}><Plus size={18} />Ajouter un compte</button>
+        <button className="btn btn-quiet" onClick={() => setForm({ kind: 'tontine' })}><Plus size={18} />Ajouter une tontine</button>
         {wallets.some((w) => w.archived) && (
           <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Voir les archivés</label>
         )}
@@ -55,6 +55,10 @@ export default function Accounts({ ctx }) {
         <Empty title="Aucun compte pour l’instant">
           Banque, livret, mobile money ou espèces : créez chaque compte, puis ouvrez-le pour lui ajouter des sous-comptes.
         </Empty>
+      )}
+
+      {wallets.length > 0 && (
+        <p className="hint">Pour modifier ou supprimer un compte : <button type="button" className="link" onClick={() => ctx.go('/reglages')}>Réglages</button></p>
       )}
 
       <div className="accounts">
@@ -72,17 +76,17 @@ export default function Accounts({ ctx }) {
         })}
       </div>
 
-      {selected && !form && !editing && (
+      {selected && !form && !editing && !money && (
         <Sheet title={selected.name} onClose={() => setOpen(null)}>
           <p className="big num">{format(balanceAt(selected, operations), selected.currency)}</p>
           {selected.currency !== main && (
             <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings.xof_per_eur), main)}</p>
           )}
+          {selected.tontine && <Tontine wallet={selected} ctx={ctx} onPay={() => setMoney({ wallet: selected, mode: 'pay' })} onReceive={() => setMoney({ wallet: selected, mode: 'receive' })} />}
           <div className="toolbar">
             <button className="btn btn-primary" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'income' }); }}>Entrée</button>
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id }); }}>Sortie</button>
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'transfer' }); }}>Virement</button>
-            <button className="btn btn-quiet" onClick={() => setForm({ wallet: selected })}>Modifier</button>
             {!selected.parent_id && <button className="btn btn-quiet" onClick={() => setForm({ parent: selected })}>+ Sous-compte</button>}
           </div>
           <Chart
@@ -112,6 +116,7 @@ export default function Accounts({ ctx }) {
           />
         </Sheet>
       )}
+      {money && <TontineMoney {...money} ctx={ctx} onClose={() => setMoney(null)} />}
       {form && <WalletForm {...form} ctx={ctx} onClose={() => setForm(null)} />}
       {editing && <OperationForm operation={editing} ctx={ctx} onClose={() => setEditing(null)} />}
     </>

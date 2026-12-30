@@ -9,7 +9,8 @@ export default function Review({ ctx }) {
   const schedule = checkSchedule(settings);
   const [date, setDate] = useState(today());
   const [values, setValues] = useState({});
-  const ordered = walletOptions(wallets).map(([id]) => wallets.find((w) => w.id === id));
+  // Une tontine n’a pas de solde à relever chez une banque.
+  const ordered = walletOptions(wallets).map(([id]) => wallets.find((w) => w.id === id)).filter((w) => w.kind !== 'tontine');
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
 
   if (!ordered.length)

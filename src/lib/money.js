@@ -1,4 +1,4 @@
-export const KINDS = { current: 'Courant', savings: 'Épargne', cash: 'Espèces', mobile: 'Mobile money' };
+export const KINDS = { current: 'Courant', savings: 'Épargne', cash: 'Espèces', mobile: 'Mobile money', tontine: 'Tontine' };
 export const INCOME_CATEGORIES = ['Salaire', 'Prime', 'Remboursement', 'Vente', 'Aide reçue', 'Autre'];
 export const EXPENSE_CATEGORIES = ['Loyer', 'Courses', 'Transport', 'Factures', 'Abonnements', 'Famille', 'Santé', 'Loisirs', 'Achats', 'Frais bancaires', 'Autre'];
 
@@ -124,4 +124,29 @@ export function budgetStatus({ budgets, operations, wallets, settings }, month =
 /** Échéances non payées en retard ou qui arrivent dans le délai de rappel. */
 export function urgentInstallments({ installments, settings }, now = today()) {
   return installments.filter((i) => !i.operation_id && i.due_date <= addDays(now, settings.remind_days));
+}
+
+/** Où en est une tontine : mois payés, prochaine cotisation et mois de réception. */
+export function tontineStatus(wallet, operations, now = today()) {
+  const t = wallet.tontine;
+  const incoming = operations.reduce((s, o) => s + Math.max(0, effect(o, wallet.id)), 0);
+  const paid = Math.round((t.before * t.amount + incoming) * 100) / 100;
+  const count = Math.min(t.months, Math.floor((paid + 0.001) / t.amount));
+  const total = t.amount * t.months;
+  const dayIn = (index) => addMonths(`${t.start}-01`, index).slice(0, 8) + String(t.day).padStart(2, '0');
+  // Le jour 29 à 31 retombe sur la fin du mois quand le mois est plus court.
+  const clamp = (iso) => (Number.isNaN(Date.parse(iso)) || !new Date(`${iso}T12:00:00Z`).toISOString().startsWith(iso) ? addDays(`${addMonths(`${iso.slice(0, 7)}-01`, 1)}`, -1) : iso);
+  const received = t.received || operations.some((o) => o.wallet_id === wallet.id && o.kind === 'transfer');
+  const takeMonth = addMonths(`${t.start}-01`, t.take - 1);
+  return {
+    count,
+    paid,
+    total,
+    left: Math.max(0, Math.round((total - paid) * 100) / 100),
+    nextDue: count < t.months ? clamp(dayIn(count)) : null,
+    nextAmount: Math.round(((count + 1) * t.amount - paid) * 100) / 100,
+    takeMonth,
+    received,
+    toReceive: !received && now >= takeMonth,
+  };
 }

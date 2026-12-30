@@ -22,15 +22,25 @@ export function walletOptions(wallets, keep = []) {
   ]);
 }
 
-export function WalletForm({ wallet, parent, onClose, ctx }) {
+export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
   const [f, set] = useState(() => ({
     name: wallet?.name || '',
     bank: wallet?.bank || parent?.bank || '',
     currency: wallet?.currency || parent?.currency || ctx.data.settings.display_currency,
-    kind: wallet?.kind || (parent ? 'savings' : 'current'),
+    kind: wallet?.kind || kind || (parent ? 'savings' : 'current'),
     initial_balance: str(wallet?.initial_balance ?? 0),
     goal: str(wallet?.goal),
+    amount: str(wallet?.tontine?.amount),
+    months: String(wallet?.tontine?.months ?? 10),
+    start: wallet?.tontine?.start || today().slice(0, 7),
+    take: String(wallet?.tontine?.take ?? 1),
+    day: String(wallet?.tontine?.day ?? 5),
+    before: String(wallet?.tontine?.before ?? 0),
+    received: wallet?.tontine?.received ?? false,
   }));
+  const isTontine = f.kind === 'tontine';
+  const months = Math.min(120, Math.max(1, Number(f.months) || 1));
+  const takeOptions = Array.from({ length: months }, (_, i) => [String(i + 1), formatDay(addMonths(`${f.start || today().slice(0, 7)}-01`, i), { month: 'long', year: 'numeric' })]);
   // Avec un historique, la devise est figée.
   const locked = !!wallet && (
     ctx.data.operations.some((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id) ||
@@ -51,13 +61,24 @@ export function WalletForm({ wallet, parent, onClose, ctx }) {
       };
     });
 
+  const tontine = () => ({
+    amount: need(f.amount, 'Cotisation invalide.'),
+    months,
+    start: f.start,
+    take: Math.min(Number(f.take), months),
+    day: Math.min(31, Math.max(1, Number(f.day) || 1)),
+    before: Math.min(months, Math.max(0, Number(f.before) || 0)),
+    received: f.received,
+  });
+
   const save = (archived = wallet?.archived ?? false) =>
     ctx.act(async () => {
       const payload = {
         name: f.name,
-        bank: f.bank,
+        bank: isTontine ? '' : f.bank,
         kind: f.kind,
-        initial_balance: need(f.initial_balance || '0'),
+        initial_balance: isTontine ? 0 : need(f.initial_balance || '0'),
+        tontine: isTontine ? tontine() : null,
         goal: f.kind === 'savings' && f.goal ? need(f.goal, 'Objectif invalide.') : null,
       };
       if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, currency: f.currency, archived });
@@ -67,7 +88,7 @@ export function WalletForm({ wallet, parent, onClose, ctx }) {
   return (
     <Sheet title={wallet ? 'Modifier le compte' : parent ? `Sous-compte de ${parent.name}` : 'Nouveau compte'} onClose={onClose}>
       <Form onSubmit={() => save()} submit="Enregistrer">
-        {!parent && !wallet?.parent_id && (
+        {!parent && !wallet?.parent_id && !isTontine && (
           <div className="bank-field">
             <WalletLogo wallet={{ name: f.name || BANKS[f.bank]?.name || '?', bank: f.bank }} />
             <Field label="Banque">
@@ -89,9 +110,28 @@ export function WalletForm({ wallet, parent, onClose, ctx }) {
             <Select value={f.currency} onChange={up('currency')} disabled={locked} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} />
           </Field>
         </div>
-        <Field label="Solde de départ" hint="Ce qu’il y a sur le compte avant vos premières opérations.">
-          <Amount value={f.initial_balance} onChange={up('initial_balance')} signed />
-        </Field>
+        {!isTontine && (
+          <Field label="Solde de départ" hint="Ce qu’il y a sur le compte avant vos premières opérations.">
+            <Amount value={f.initial_balance} onChange={up('initial_balance')} signed />
+          </Field>
+        )}
+        {isTontine && (
+          <>
+            <div className="row">
+              <Field label="Cotisation par mois"><Amount value={f.amount} onChange={up('amount')} required /></Field>
+              <Field label="Nombre de mois"><Input type="number" min="1" max="120" value={f.months} onChange={up('months')} required /></Field>
+            </div>
+            <div className="row">
+              <Field label="Premier mois"><Input type="month" value={f.start} onChange={up('start')} required /></Field>
+              <Field label="Jour de paiement"><Input type="number" min="1" max="31" value={f.day} onChange={up('day')} required /></Field>
+            </div>
+            <Field label="Mois où je prends la somme"><Select value={f.take} onChange={up('take')} options={takeOptions} /></Field>
+            <Field label="Mois déjà payés avant aujourd’hui" hint="Laissez 0 si la tontine commence.">
+              <Input type="number" min="0" max={months} value={f.before} onChange={up('before')} />
+            </Field>
+            <label className="check"><input type="checkbox" checked={f.received} onChange={(e) => up('received')(e.target.checked)} />J’ai déjà reçu la somme</label>
+          </>
+        )}
         {f.kind === 'savings' && <Field label="Objectif d’épargne (facultatif)"><Amount value={f.goal} onChange={up('goal')} /></Field>}
       </Form>
       {wallet && (
@@ -143,10 +183,10 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
     kind: operation?.kind || preset?.kind || 'expense',
     wallet_id: operation?.wallet_id || preset?.wallet_id || first,
     to_wallet_id: operation?.to_wallet_id || preset?.to_wallet_id || '',
-    amount: str(operation?.amount),
-    to_amount: str(operation?.to_amount),
+    amount: str(operation?.amount ?? preset?.amount),
+    to_amount: str(operation?.to_amount ?? preset?.to_amount),
     category: operation?.category || '',
-    label: operation?.label || '',
+    label: operation?.label || preset?.label || '',
     occurred_on: operation?.occurred_on || today(),
   }));
   const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));

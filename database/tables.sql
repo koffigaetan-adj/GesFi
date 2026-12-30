@@ -53,6 +53,11 @@ alter table wallet drop column if exists country;
 alter table wallet drop column if exists logo_url;
 alter table wallet add column if not exists bank text not null default '';
 
+-- Tontine : un compte où l'on cotise chaque mois, avec un mois de réception.
+alter table wallet add column if not exists tontine jsonb;
+alter table wallet drop constraint if exists wallet_kind_check;
+alter table wallet add constraint wallet_kind_check check (kind in ('current','savings','cash','mobile','tontine'));
+
 create table if not exists operation (
   id uuid primary key default gen_random_uuid(),
   user_id text not null references "user"(id) on delete cascade,

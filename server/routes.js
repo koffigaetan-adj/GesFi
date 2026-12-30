@@ -16,8 +16,9 @@ class Refused extends Error {
 data.onError((err, c) => {
   if (err instanceof Refused) return c.json({ error: err.message }, err.status);
   if (err instanceof z.ZodError) return c.json({ error: 'Données invalides : vérifiez les champs.' }, 400);
-  // 23503 = clé étrangère, 23514 = contrainte check, 22P02/22003 = valeur illisible ou trop grande
-  if (['23503', '23514', '22P02', '22003'].includes(err.code)) return c.json({ error: 'Opération refusée : données incohérentes.' }, 400);
+  if (err instanceof SyntaxError) return c.json({ error: 'Requête illisible.' }, 400);
+  // 23503 = clé étrangère, 23514 = contrainte check, 22P02/22003/22021 = valeur illisible ou trop grande
+  if (['23503', '23514', '22P02', '22003', '22021'].includes(err.code)) return c.json({ error: 'Opération refusée : données incohérentes.' }, 400);
   console.error(err);
   return c.json({ error: 'Erreur du serveur. Réessayez.' }, 500);
 });
@@ -27,7 +28,7 @@ data.use('*', async (c, next) => {
     // Anti-CSRF : JSON obligatoire et même origine.
     const origin = c.req.header('origin');
     const host = c.req.header('x-forwarded-host') || c.req.header('host');
-    if (origin && new URL(origin).host !== host) throw new Refused('Origine non autorisée', 403);
+    if (origin && (URL.canParse(origin) ? new URL(origin).host : null) !== host) throw new Refused('Origine non autorisée', 403);
     if (!c.req.header('content-type')?.startsWith('application/json')) throw new Refused('Format non accepté', 415);
   }
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -125,23 +126,44 @@ data.get('/data', async (c) => {
 const walletFields = {
   name: text(60).min(1),
   bank: z.string().refine((v) => v === '' || Object.hasOwn(BANKS, v)),
-  kind: z.enum(['current', 'savings', 'cash', 'mobile']),
+  kind: z.enum(['current', 'savings', 'cash', 'mobile', 'tontine']),
   initial_balance: money,
   goal: positive.nullable(),
+  tontine: z
+    .object({
+      amount: positive,
+      months: z.number().int().min(1).max(120),
+      start: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      take: z.number().int().min(1).max(120),
+      day: z.number().int().min(1).max(31),
+      before: z.number().int().min(0).max(120),
+      received: z.boolean(),
+    })
+    .refine((t) => t.take <= t.months && t.before <= t.months)
+    .nullable()
+    .default(null),
 };
+
+/** Pour une tontine, le solde de départ découle de ce qui a été versé et reçu avant le suivi. */
+function withTontine(w) {
+  if (w.kind !== 'tontine') return { ...w, tontine: null };
+  if (!w.tontine) throw new Refused('Renseignez la cotisation et la durée de la tontine.');
+  const t = w.tontine;
+  return { ...w, goal: null, initial_balance: cents(t.before * t.amount - (t.received ? t.months * t.amount : 0)) };
+}
 
 data.post('/wallets', async (c) => {
   const uid = c.get('uid');
-  const w = await body(c, z.object({ ...walletFields, currency, parent_id: id.nullable() }));
+  const w = withTontine(await body(c, z.object({ ...walletFields, currency, parent_id: id.nullable() })));
   await transaction(async (q) => {
     if (w.parent_id) {
       const parent = await ownWallet(q, uid, w.parent_id);
       if (parent.parent_id) throw new Refused('Un sous-compte ne peut pas avoir de sous-compte.');
     }
     await q(
-      `insert into wallet (user_id, parent_id, name, bank, currency, kind, initial_balance, goal)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [uid, w.parent_id, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal],
+      `insert into wallet (user_id, parent_id, name, bank, currency, kind, initial_balance, goal, tontine)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [uid, w.parent_id, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.tontine],
     );
   });
   return c.json({ ok: true }, 201);
@@ -151,7 +173,7 @@ data.post('/wallets', async (c) => {
 data.put('/wallets/:id', async (c) => {
   const uid = c.get('uid');
   const walletId = paramId(c);
-  const w = await body(c, z.object({ ...walletFields, currency, archived: z.boolean() }));
+  const w = withTontine(await body(c, z.object({ ...walletFields, currency, archived: z.boolean() })));
   await transaction(async (q) => {
     const old = await ownWallet(q, uid, walletId);
     if (old.currency !== w.currency) {
@@ -172,8 +194,8 @@ data.put('/wallets/:id', async (c) => {
         throw new Refused('Il reste de l’argent sur ce compte : virez-le ailleurs avant d’archiver.', 409);
     }
     await q(
-      `update wallet set name=$2, bank=$3, currency=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8 where id=$1`,
-      [walletId, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.archived],
+      `update wallet set name=$2, bank=$3, currency=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8, tontine=$9 where id=$1`,
+      [walletId, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.archived, w.tontine],
     );
     await reconcile(q, uid, walletId);
   });
