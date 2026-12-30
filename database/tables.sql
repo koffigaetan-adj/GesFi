@@ -1,3 +1,7 @@
+-- GesFi : création de toutes les tables.
+-- Neon > SQL Editor > choisissez la branche (stage, puis production) > collez TOUT ce fichier > Run.
+-- Peut être relancé sans risque : rien n'est supprimé, seul ce qui manque est ajouté.
+
 -- GesFi : schéma complet. À exécuter une fois sur une base Neon vide
 -- (SQL Editor de Neon, ou `npm run db:migrate`). Ré-exécutable sans risque.
 -- Aucune donnée n'est insérée : chaque utilisateur crée ses propres comptes.
@@ -24,11 +28,6 @@ create table if not exists user_settings (
   display_currency text not null default 'EUR' check (display_currency in ('EUR','XOF'))
 );
 
--- Le pays n'est plus suivi ; la banque est choisie dans la liste de src/data/banks.js (qui porte les logos).
-alter table wallet drop column if exists country;
-alter table wallet drop column if exists logo_url;
-alter table wallet add column if not exists bank text not null default '';
-
 -- Rappel de pointage : jour de semaine (1 = lundi … 7 = dimanche) ou jour du mois (1 à 31).
 alter table user_settings add column if not exists check_frequency text not null default 'weekly' check (check_frequency in ('weekly','monthly','off'));
 alter table user_settings add column if not exists check_day smallint not null default 7 check (check_day between 1 and 31);
@@ -48,6 +47,11 @@ create table if not exists wallet (
   unique (id, user_id),
   foreign key (parent_id, user_id) references wallet (id, user_id)
 );
+
+-- Le pays n'est plus suivi ; la banque est choisie dans la liste de src/data/banks.js (qui porte les logos).
+alter table wallet drop column if exists country;
+alter table wallet drop column if exists logo_url;
+alter table wallet add column if not exists bank text not null default '';
 
 create table if not exists operation (
   id uuid primary key default gen_random_uuid(),

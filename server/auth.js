@@ -25,8 +25,9 @@ export const auth = betterAuth({
     sendResetPassword: ({ user, url }) =>
       sendActionMail({
         to: user.email,
+        name: user.name,
         subject: 'Réinitialiser votre mot de passe',
-        intro: 'Vous avez demandé un nouveau mot de passe. Ce lien est valable une heure.',
+        intro: 'Vous avez demandé un nouveau mot de passe pour votre compte GesFi.',
         label: 'Choisir un nouveau mot de passe',
         url,
       }),
@@ -38,8 +39,9 @@ export const auth = betterAuth({
     sendVerificationEmail: ({ user, url }) =>
       sendActionMail({
         to: user.email,
+        name: user.name,
         subject: 'Confirmez votre adresse e-mail',
-        intro: 'Bienvenue. Confirmez votre adresse pour activer votre compte.',
+        intro: 'Bienvenue sur GesFi. Confirmez votre adresse pour activer votre compte.',
         label: 'Confirmer mon adresse',
         url,
       }),

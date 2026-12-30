@@ -8,7 +8,7 @@ que ses données, et aucune donnée n'est préremplie.
 
 ### 1. La base de données (Neon)
 1. Sur [neon.com](https://neon.com), créez un projet (région Europe).
-2. Ouvrez **SQL Editor**, collez tout le contenu de [`db/schema.sql`](db/schema.sql) et exécutez.
+2. Ouvrez **SQL Editor**, collez tout le contenu de [`database/tables.sql`](database/tables.sql) et exécutez.
 3. Dans **Connect**, copiez la chaîne **Pooled connection** : c'est `DATABASE_URL`.
 
 ### 2. L'envoi des e-mails
@@ -67,4 +67,4 @@ cloisonnement des données par utilisateur jusque dans la base.
 | `src/` | Interface React |
 | `server/` | API (Hono), authentification, e-mails |
 | `api/` | Point d'entrée Vercel |
-| `db/schema.sql` | Schéma de la base |
+| `database/tables.sql` | Schéma de la base |

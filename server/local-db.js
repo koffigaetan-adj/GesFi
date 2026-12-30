@@ -20,7 +20,7 @@ async function start() {
   const dir = process.env.LOCAL_DB_DIR || '.data/db';
   await mkdir(dir, { recursive: true });
   const db = await PGlite.create(dir);
-  await db.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../database/tables.sql', import.meta.url), 'utf8'));
   await new PGLiteSocketServer({ db, port: PORT, host: '127.0.0.1', maxConnections: 10 }).start();
   return `postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`;
 }

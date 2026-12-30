@@ -12,6 +12,9 @@ export const pool = new pg.Pool({
   max: Number(process.env.DATABASE_POOL_MAX || 5),
 });
 
+// Neon ferme les connexions inactives : sans cet écouteur, Node s'arrêterait sur l'erreur.
+pool.on('error', (err) => console.error('Connexion à la base perdue :', err.message));
+
 export const query = async (text, params) => (await pool.query(text, params)).rows;
 
 /** Exécute fn dans une transaction SQL : tout réussit ou rien n'est écrit. */
