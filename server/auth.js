@@ -6,10 +6,10 @@ import { sendActionMail } from './mail.js';
 const secret = process.env.BETTER_AUTH_SECRET;
 if (!secret || secret.length < 32) throw new Error('BETTER_AUTH_SECRET manquant ou trop court (32 caractères minimum)');
 
-const baseURL =
-  process.env.BETTER_AUTH_URL ||
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`) ||
-  'http://localhost:5173';
+// Sur une branche de prévisualisation (stage), Vercel fournit l'adresse stable de la branche.
+const vercelHost =
+  process.env.VERCEL_ENV === 'preview' ? process.env.VERCEL_BRANCH_URL : process.env.VERCEL_PROJECT_PRODUCTION_URL;
+const baseURL = process.env.BETTER_AUTH_URL || (vercelHost ? `https://${vercelHost}` : 'http://localhost:5173');
 
 export const auth = betterAuth({
   appName: 'GesFi',
