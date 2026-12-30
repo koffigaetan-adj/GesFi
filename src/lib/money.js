@@ -1,6 +1,6 @@
 export const KINDS = { current: 'Courant', savings: 'Épargne', cash: 'Espèces', mobile: 'Mobile money', tontine: 'Tontine' };
-export const INCOME_CATEGORIES = ['Salaire', 'Prime', 'Remboursement', 'Vente', 'Aide reçue', 'Autre'];
-export const EXPENSE_CATEGORIES = ['Loyer', 'Courses', 'Transport', 'Factures', 'Abonnements', 'Famille', 'Santé', 'Loisirs', 'Achats', 'Frais bancaires', 'Autre'];
+export const INCOME_CATEGORIES = ['Salaire', 'Prime', 'Remboursement', 'Vente', 'Aide reçue', 'Emprunt', 'Autre'];
+export const EXPENSE_CATEGORIES = ['Loyer', 'Courses', 'Transport', 'Factures', 'Abonnements', 'Famille', 'Santé', 'Loisirs', 'Achats', 'Frais bancaires', 'Prêt', 'Autre'];
 
 export function format(amount, currency = 'EUR', { sign = false } = {}) {
   return new Intl.NumberFormat('fr-FR', {

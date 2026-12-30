@@ -18,6 +18,12 @@ export default function Tontine({ wallet, ctx, onPay, onReceive }) {
         <div><dt>{t.received ? 'Somme reçue' : 'Je reçois'}</dt><dd className="num">{format(t.total, wallet.currency)}{t.received ? '' : ` ${t.takeLabel}`}</dd></div>
         {t.nextDue && <div><dt>Prochaine cotisation</dt><dd>{formatDay(t.nextDue)}</dd></div>}
       </dl>
+      {t.received && !ctx.data.operations.some((o) => o.wallet_id === wallet.id && o.kind === 'transfer') && (
+        <p className="hint">
+          Vous avez indiqué avoir déjà ramassé votre part, sans dire sur quel compte.{' '}
+          <button type="button" className="link" onClick={() => ctx.go('/reglages')}>La verser sur un compte (Réglages, crayon)</button>
+        </p>
+      )}
       {usable ? (
         <div className="row">
           {t.nextDue && <button type="button" className="btn btn-primary" onClick={onPay}>Payer la cotisation</button>}

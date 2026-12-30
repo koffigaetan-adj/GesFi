@@ -519,3 +519,12 @@ input[type='file']:not(.sr-only) { max-width: 100%; }
 .avatars button[aria-pressed='true']:hover { border-color: var(--accent); }
 .side-user.menu-user { margin: 0 0 8px; padding: 0 4px 12px; border-top: 0; border-bottom: 1px solid var(--line); }
 .wide-action { width: 100%; margin-bottom: 14px; }
+
+/* Calendrier de mois */
+.month-value { display: flex; width: 100%; min-height: 46px; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--soft); color: inherit; font: inherit; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.month-panel { margin-top: 6px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.month-year { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.month-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
+.month-grid button { min-height: 40px; background: var(--soft); color: inherit; font: inherit; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.month-grid button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 800; }
+.month-grid button:disabled { opacity: .35; cursor: default; }

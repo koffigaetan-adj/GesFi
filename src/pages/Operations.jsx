@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { convert, format, formatDay, today, monthOption } from '../lib/money.js';
+import { convert, format, formatDay, today } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
 import ImportSheet from '../components/ImportSheet.jsx';
+import MonthPicker from '../components/MonthPicker.jsx';
 import { Empty, Input, Segmented, Select } from '../components/ui.jsx';
 import { OperationList } from '../components/lists.jsx';
 import { OperationForm, walletOptions } from '../components/forms.jsx';
@@ -36,12 +37,7 @@ export default function Operations({ ctx }) {
     <>
       <div className="filters">
         <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'Tout'], ['income', 'Entrées'], ['expense', 'Sorties'], ['transfer', 'Virements']]} />
-        <Select
-          value={month}
-          onChange={setMonth}
-          aria-label="Mois"
-          options={[['', 'Tous les mois'], ...[...new Set([today(), ...operations.map((o) => o.occurred_on)].map((d) => d.slice(0, 7)))].sort().reverse().map(monthOption)]}
-        />
+        <MonthPicker label="Mois" value={month} onChange={setMonth} allLabel="Tous les mois" />
         <Select value={walletId} onChange={setWallet} aria-label="Compte" options={[['', 'Tous les comptes'], ...walletOptions(wallets, wallets.map((w) => w.id))]} />
         <Input type="search" value={search} onChange={setSearch} placeholder="Rechercher" aria-label="Rechercher" />
       </div>

@@ -156,19 +156,44 @@ function withTontine(w) {
   return { ...w, goal: null, goal_date: null, initial_balance: cents(t.before * t.amount - (t.received ? t.months * t.amount : 0)) };
 }
 
+// Part de tontine déjà ramassée, à verser sur un compte au moment d'enregistrer la tontine.
+const deposit = z.object({ wallet_id: id, to_amount: positive.nullable(), date: pastDay }).nullable().default(null);
+
+async function depositShare(q, uid, tontineId, w) {
+  if (!w.deposit) return;
+  if (!w.tontine) throw new Refused('Seule une tontine se verse ainsi.');
+  const to = await ownWallet(q, uid, w.deposit.wallet_id);
+  if (to.kind === 'tontine') throw new Refused('Choisissez un compte, pas une tontine.');
+  if ((await q("select 1 from operation where wallet_id = $1 and kind = 'transfer'", [tontineId])).length)
+    throw new Refused('La réception de cette tontine est déjà enregistrée.', 409);
+  const total = cents(w.tontine.amount * w.tontine.months);
+  const arrived = to.currency === w.currency ? total : w.deposit.to_amount;
+  if (!arrived) throw new Refused('Indiquez le montant arrivé dans la devise du compte.');
+  await q(
+    `insert into operation (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on)
+     values ($1,'transfer',$2,$3,$4,$5,'',$6,$7)`,
+    [uid, tontineId, to.id, total, arrived, `Tontine reçue : ${w.name}`.slice(0, 120), w.deposit.date],
+  );
+  await reconcile(q, uid, to.id);
+}
+
+/** La part versée maintenant devient une opération : elle ne doit pas aussi être retirée du solde de départ. */
+const unreceived = (w) => (w.deposit && w.tontine ? { ...w, tontine: { ...w.tontine, received: false } } : w);
+
 data.post('/wallets', async (c) => {
   const uid = c.get('uid');
-  const w = withTontine(await body(c, z.object({ ...walletFields, currency, parent_id: id.nullable() })));
+  const w = withTontine(unreceived(await body(c, z.object({ ...walletFields, currency, deposit, parent_id: id.nullable() }))));
   await transaction(async (q) => {
     if (w.parent_id) {
       const parent = await ownWallet(q, uid, w.parent_id);
       if (parent.parent_id) throw new Refused('Un sous-compte ne peut pas avoir de sous-compte.');
     }
-    await q(
+    const [created] = await q(
       `insert into wallet (user_id, parent_id, name, bank, currency, kind, initial_balance, goal, tontine, goal_date)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
       [uid, w.parent_id, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.tontine, w.goal_date],
     );
+    await depositShare(q, uid, created.id, w);
   });
   return c.json({ ok: true }, 201);
 });
@@ -177,7 +202,7 @@ data.post('/wallets', async (c) => {
 data.put('/wallets/:id', async (c) => {
   const uid = c.get('uid');
   const walletId = paramId(c);
-  const w = withTontine(await body(c, z.object({ ...walletFields, currency, archived: z.boolean() })));
+  const w = withTontine(unreceived(await body(c, z.object({ ...walletFields, currency, deposit, archived: z.boolean() }))));
   await transaction(async (q) => {
     const old = await ownWallet(q, uid, walletId);
     if (old.currency !== w.currency) {
@@ -201,6 +226,7 @@ data.put('/wallets/:id', async (c) => {
       `update wallet set name=$2, bank=$3, currency=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8, tontine=$9, goal_date=$10 where id=$1`,
       [walletId, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.archived, w.tontine, w.goal_date],
     );
+    await depositShare(q, uid, walletId, w);
     await reconcile(q, uid, walletId);
   });
   return c.json({ ok: true });
@@ -243,8 +269,14 @@ const operationSchema = z.object({
   occurred_on: pastDay,
 });
 
+const noTontine = (w) => {
+  if (w.kind === 'tontine') throw new Refused('Une tontine ne bouge que par « Payer la cotisation » et « J’ai reçu ma part ».');
+  return w;
+};
+
 async function operationValues(q, uid, op) {
   const from = await ownWallet(q, uid, op.wallet_id);
+  if (op.kind !== 'transfer') noTontine(from);
   let toId = null;
   let toAmount = null;
   if (op.kind === 'transfer') {
@@ -259,13 +291,22 @@ async function operationValues(q, uid, op) {
 
 data.post('/operations', async (c) => {
   const uid = c.get('uid');
-  const op = await body(c, operationSchema.extend({ id: id.optional() }));
+  const op = await body(c, operationSchema.extend({ id: id.optional(), fee: positive.nullable().default(null) }));
   await transaction(async (q) => {
-    await q(
+    const [created] = await q(
       `insert into operation (id, user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on)
-       values (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (id) do nothing`,
+       values (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (id) do nothing returning id`,
       [op.id ?? null, uid, ...(await operationValues(q, uid, op))],
     );
+    // Envoi répété : l'opération existe déjà, ses frais aussi.
+    if (created && op.fee && op.kind === 'transfer') {
+      noTontine(await ownWallet(q, uid, op.wallet_id));
+      await q(
+        `insert into operation (user_id, kind, wallet_id, amount, category, label, occurred_on, parent_id)
+         values ($1,'expense',$2,$3,'Frais bancaires',$4,$5,$6)`,
+        [uid, op.wallet_id, op.fee, `Frais : ${op.label || 'virement'}`.slice(0, 120), op.occurred_on, created.id],
+      );
+    }
     await reconcile(q, uid, op.wallet_id, op.to_wallet_id);
   });
   return c.json({ ok: true }, 201);
@@ -282,7 +323,7 @@ data.post('/operations/import', async (c) => {
     }),
   );
   await transaction(async (q) => {
-    await ownWallet(q, uid, wallet_id);
+    noTontine(await ownWallet(q, uid, wallet_id));
     await q(
       `insert into operation (user_id, kind, wallet_id, amount, category, label, occurred_on)
        select $1, case when x.amount > 0 then 'income' else 'expense' end, $2, abs(x.amount), 'Autre', x.label, x.occurred_on
@@ -449,7 +490,13 @@ data.post('/debts', async (c) => {
   const uid = c.get('uid');
   const d = await body(
     c,
-    debtSchema.extend({ currency, direction: z.enum(['owe', 'owed']).default('owe'), installments: z.array(installmentSchema).min(1).max(120) }),
+    debtSchema.extend({
+      currency,
+      direction: z.enum(['owe', 'owed']).default('owe'),
+      installments: z.array(installmentSchema).min(1).max(120),
+      // Le compte par lequel l'argent est passé : sorti si on a prêté, entré si on a emprunté.
+      loan: z.object({ wallet_id: id, amount: positive, date: pastDay }).nullable().default(null),
+    }),
   );
   await transaction(async (q) => {
     const [debt] = await q(
@@ -460,6 +507,17 @@ data.post('/debts', async (c) => {
       await q('insert into installment (user_id, debt_id, due_date, amount) values ($1,$2,$3,$4)', [
         uid, debt.id, i.due_date, i.amount,
       ]);
+    if (d.loan) {
+      const wallet = noTontine(await ownWallet(q, uid, d.loan.wallet_id));
+      const owed = d.direction === 'owed';
+      const [op] = await q(
+        `insert into operation (user_id, kind, wallet_id, amount, category, label, occurred_on)
+         values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+        [uid, owed ? 'expense' : 'income', wallet.id, d.loan.amount, owed ? 'Prêt' : 'Emprunt', d.label, d.loan.date],
+      );
+      await q('update debt set operation_id=$2 where id=$1', [debt.id, op.id]);
+      await reconcile(q, uid, wallet.id);
+    }
   });
   return c.json({ ok: true }, 201);
 });
@@ -476,7 +534,18 @@ data.put('/debts/:id', async (c) => {
 
 // Les paiements déjà faits restent dans l'historique des comptes.
 data.delete('/debts/:id', async (c) => {
-  found(await query('delete from debt where id=$1 and user_id=$2 returning id', [paramId(c), c.get('uid')]));
+  const uid = c.get('uid');
+  const debtId = paramId(c);
+  await transaction(async (q) => {
+    const debt = found(await q('select operation_id from debt where id=$1 and user_id=$2 for update', [debtId, uid]));
+    // Sans aucun paiement, c'est une erreur de saisie : le prêt ou l'emprunt est retiré aussi.
+    const paid = await q('select 1 from installment where debt_id=$1 and operation_id is not null limit 1', [debtId]);
+    await q('delete from debt where id=$1 and user_id=$2', [debtId, uid]);
+    if (debt.operation_id && !paid.length) {
+      const [op] = await q('delete from operation where id=$1 and user_id=$2 returning wallet_id', [debt.operation_id, uid]);
+      if (op) await reconcile(q, uid, op.wallet_id);
+    }
+  });
   return c.json({ ok: true });
 });
 
@@ -524,7 +593,7 @@ data.post('/installments/:id/pay', async (c) => {
     const inst = found(await q('select * from installment where id=$1 and user_id=$2 for update', [instId, uid]));
     if (inst.operation_id) throw new Refused('Cette échéance est déjà payée.', 409);
     const debt = found(await q('select * from debt where id=$1', [inst.debt_id]));
-    const wallet = await ownWallet(q, uid, p.wallet_id);
+    const wallet = noTontine(await ownWallet(q, uid, p.wallet_id));
     if (p.settled > inst.amount) throw new Refused('Le montant dépasse l’échéance.');
     const debited = wallet.currency === debt.currency ? p.settled : p.debited;
     if (!debited) throw new Refused('Indiquez le montant débité dans la devise du compte.');
@@ -633,8 +702,8 @@ const backupSchema = z.object({
   app: z.literal('gesfi'),
   data: z.object({
     wallets: list({ id, parent_id: id.nullable(), ...walletFields, currency, archived: z.boolean(), created_at: stamp }),
-    operations: list({ id, kind: z.enum(['income', 'expense', 'transfer', 'adjustment']), wallet_id: id, to_wallet_id: id.nullable(), amount: money, to_amount: money.nullable(), category: text(40), label: text(), occurred_on: day, created_at: stamp }),
-    debts: list({ id, label: text().min(1), creditor: text(60), note: text(500), currency, direction: z.enum(['owe', 'owed']).default('owe'), created_at: stamp }),
+    operations: list({ id, kind: z.enum(['income', 'expense', 'transfer', 'adjustment']), wallet_id: id, to_wallet_id: id.nullable(), amount: money, to_amount: money.nullable(), category: text(40), label: text(), occurred_on: day, created_at: stamp, parent_id: id.nullable().default(null) }),
+    debts: list({ id, label: text().min(1), creditor: text(60), note: text(500), currency, direction: z.enum(['owe', 'owed']).default('owe'), created_at: stamp, operation_id: id.nullable().default(null) }),
     installments: list({ debt_id: id, due_date: day, amount: positive, operation_id: id.nullable() }),
     checks: list({ wallet_id: id, checked_on: day, balance: money, gap: money, operation_id: id.nullable(), created_at: stamp }),
     recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day }),
@@ -673,10 +742,10 @@ data.post('/restore', async (c) => {
     const walletColumns = { id: 'uuid', user_id: 'text', parent_id: 'uuid', name: 'text', bank: 'text', currency: 'text', kind: 'text', initial_balance: 'numeric', goal: 'numeric', goal_date: 'date', tontine: 'jsonb', archived: 'boolean', created_at: 'timestamptz' };
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => !w.parent_id));
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => w.parent_id));
-    await insertRows(q, 'operation', { id: 'uuid', user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', occurred_on: 'date', created_at: 'timestamptz' },
-      d.operations.map((o) => own(o, { id: ref(o.id), wallet_id: ref(o.wallet_id), to_wallet_id: ref(o.to_wallet_id) })));
-    await insertRows(q, 'debt', { id: 'uuid', user_id: 'text', label: 'text', creditor: 'text', note: 'text', currency: 'text', direction: 'text', created_at: 'timestamptz' },
-      d.debts.map((x) => own(x, { id: ref(x.id) })));
+    await insertRows(q, 'operation', { id: 'uuid', user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', occurred_on: 'date', created_at: 'timestamptz', parent_id: 'uuid' },
+      d.operations.map((o) => own(o, { id: ref(o.id), wallet_id: ref(o.wallet_id), to_wallet_id: ref(o.to_wallet_id), parent_id: ref(o.parent_id) })));
+    await insertRows(q, 'debt', { id: 'uuid', user_id: 'text', label: 'text', creditor: 'text', note: 'text', currency: 'text', direction: 'text', created_at: 'timestamptz', operation_id: 'uuid' },
+      d.debts.map((x) => own(x, { id: ref(x.id), operation_id: ref(x.operation_id) })));
     await insertRows(q, 'installment', { user_id: 'text', debt_id: 'uuid', due_date: 'date', amount: 'numeric', operation_id: 'uuid' },
       d.installments.map((i) => own(i, { debt_id: ref(i.debt_id), operation_id: ref(i.operation_id) })));
     await insertRows(q, 'balance_check', { user_id: 'text', wallet_id: 'uuid', checked_on: 'date', balance: 'numeric', gap: 'numeric', operation_id: 'uuid', created_at: 'timestamptz' },

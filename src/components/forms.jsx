@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate, monthOption } from '../lib/money.js';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate } from '../lib/money.js';
 import { Alert, Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
 import WalletLogo from './WalletLogo.jsx';
+import MonthPicker from './MonthPicker.jsx';
 import { BANKS, BANK_GROUPS } from '../data/banks.js';
 import { enqueue, isOffline } from '../lib/offline.js';
 import ReceiptField, { sendReceipt } from './ReceiptField.jsx';
@@ -16,7 +17,7 @@ const need = (text, message = 'Montant invalide.') => {
 
 /** Options de compte, sous-comptes indentés sous leur parent. */
 export function walletOptions(wallets, keep = []) {
-  const visible = wallets.filter((w) => !w.archived || keep.includes(w.id));
+  const visible = wallets.filter((w) => keep.includes(w.id) || (!w.archived && !w.tontine));
   const roots = visible.filter((w) => !w.parent_id || !visible.some((p) => p.id === w.parent_id));
   return roots.flatMap((r) => [
     [r.id, `${r.name} · ${r.currency === 'XOF' ? 'FCFA' : '€'}`],
@@ -41,7 +42,10 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
     take: String(wallet?.tontine?.take ?? 1),
     day: String(wallet?.tontine?.day ?? 5),
     before: String(wallet?.tontine?.before ?? 0),
-    received: wallet?.tontine?.received ?? false,
+    got: wallet?.tontine?.received ? 'old' : 'no', // part ramassée : non, à verser, déjà comptée
+    depositId: '',
+    depositAmount: '',
+    depositDate: today(),
   }));
   const isTontine = f.kind === 'tontine';
   const months = Math.min(400, Math.max(1, Number(f.months) || 1));
@@ -51,6 +55,13 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
     String(i + 1),
     formatDay(tontineDate(plan, i), monthly ? { month: 'long', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
   ]);
+  const past = Array.from({ length: months }, (_, i) => tontineDate(plan, i)).filter((d) => d < today()).length;
+  // Une réception déjà enregistrée ne se redemande pas.
+  const deposited = !!wallet && ctx.data.operations.some((o) => o.wallet_id === wallet.id && o.kind === 'transfer');
+  const accounts = ctx.data.wallets.filter((w) => !w.tontine && !w.archived);
+  const target = accounts.find((w) => w.id === f.depositId);
+  const share = (parseAmount(f.amount) || 0) * months;
+  const proposed = target && target.currency !== f.currency ? str(Math.round(convert(share, f.currency, target.currency, ctx.data.settings.xof_per_eur) * 100) / 100) : '';
   // Avec un historique, la devise est figée.
   const locked = !!wallet && (
     ctx.data.operations.some((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id) ||
@@ -79,7 +90,7 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
     take: Math.min(Number(f.take), months),
     day: Math.min(31, Math.max(1, Number(f.day) || 1)),
     before: Math.min(months, Math.max(0, Number(f.before) || 0)),
-    received: f.received,
+    received: f.got === 'old',
   });
 
   const save = (archived = wallet?.archived ?? false) =>
@@ -92,6 +103,9 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
         tontine: isTontine ? tontine() : null,
         goal: f.kind === 'savings' && f.goal ? need(f.goal, 'Objectif invalide.') : null,
         goal_date: f.kind === 'savings' && f.goal ? f.goal_date || null : null,
+        deposit: isTontine && f.got === 'now' && !deposited
+          ? { wallet_id: f.depositId, to_amount: proposed ? need(f.depositAmount || proposed) : null, date: f.depositDate }
+          : null,
       };
       if (wallet) await api('PUT', `/wallets/${wallet.id}`, { ...payload, currency: f.currency, archived });
       else await api('POST', '/wallets', { ...payload, currency: f.currency, parent_id: parent?.id ?? null });
@@ -136,21 +150,58 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
             </div>
             {monthly ? (
               <div className="row">
-                <Field label="Premier mois"><Select
-                    value={plan.start}
-                    onChange={up('start')}
-                    options={[...new Set([plan.start, ...Array.from({ length: 61 }, (_, i) => addMonths(`${today().slice(0, 7)}-01`, i - 36).slice(0, 7))])].sort().map(monthOption)}
-                  /></Field>
+                <div className="field">
+                  <span>Premier mois</span>
+                  <MonthPicker label="Premier mois" value={plan.start} onChange={up('start')} />
+                </div>
                 <Field label="Jour de paiement"><Input type="number" min="1" max="31" value={f.day} onChange={up('day')} required /></Field>
               </div>
             ) : (
               <Field label="Date de la première cotisation"><Input type="date" value={f.startDay} onChange={up('startDay')} required /></Field>
             )}
-            <Field label={monthly ? 'Mois où je prends la somme' : 'Tour où je prends la somme'}><Select value={f.take} onChange={up('take')} options={takeOptions} /></Field>
-            <Field label="Cotisations déjà payées avant aujourd’hui" hint="Laissez 0 si la tontine commence.">
+            {monthly ? (
+              <div className="field">
+                <span>Mois où je prends la somme</span>
+                <MonthPicker
+                  label="Mois où je prends la somme"
+                  value={tontineDate(plan, Math.min(months, Number(f.take) || 1) - 1).slice(0, 7)}
+                  min={plan.start}
+                  max={tontineDate(plan, months - 1).slice(0, 7)}
+                  onChange={(month) => {
+                    const [y1, m1] = plan.start.split('-').map(Number);
+                    const [y2, m2] = month.split('-').map(Number);
+                    up('take')(String((y2 - y1) * 12 + (m2 - m1) + 1));
+                  }}
+                />
+              </div>
+            ) : (
+              <Field label="Tour où je prends la somme"><Select value={f.take} onChange={up('take')} options={takeOptions} /></Field>
+            )}
+            <Field label="Cotisations déjà payées avant aujourd’hui" hint={past ? `D’après vos dates, ${past} cotisation(s) étaient prévues avant aujourd’hui.` : 'Laissez 0 si la tontine commence.'}>
               <Input type="number" min="0" max={months} value={f.before} onChange={up('before')} />
             </Field>
-            <label className="check"><input type="checkbox" checked={f.received} onChange={(e) => up('received')(e.target.checked)} />J’ai déjà reçu la somme</label>
+            {!deposited && (
+              <Field label="Avez-vous déjà ramassé votre part ?">
+                <Select
+                  value={f.got}
+                  onChange={up('got')}
+                  options={[['no', 'Pas encore'], ['now', 'Oui, je la verse sur un compte'], ['old', 'Oui, et elle est déjà dans mes soldes']]}
+                />
+              </Field>
+            )}
+            {!deposited && f.got === 'now' && (
+              <>
+                <Field label="Sur quel compte avez-vous versé l’argent ?" hint={share ? `${format(share, f.currency)} seront ajoutés à ce compte.` : null}>
+                  <Select value={f.depositId} onChange={up('depositId')} required options={[['', 'Choisir un compte…'], ...walletOptions(accounts)]} />
+                </Field>
+                {proposed && (
+                  <Field label={`Montant arrivé sur ce compte (${target.currency === 'XOF' ? 'FCFA' : '€'})`}>
+                    <Amount value={f.depositAmount} onChange={up('depositAmount')} placeholder={proposed} />
+                  </Field>
+                )}
+                <Field label="Date de réception"><Input type="date" value={f.depositDate} onChange={up('depositDate')} max={today()} required /></Field>
+              </>
+            )}
           </>
         )}
         {f.kind === 'savings' && (
@@ -214,6 +265,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
     category: operation?.category || '',
     label: operation?.label || preset?.label || '',
     occurred_on: operation?.occurred_on || today(),
+    fee: '',
   }));
   const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));
   const from = wallets.find((w) => w.id === f.wallet_id);
@@ -251,6 +303,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
       const to_amount = !transfer ? null : cross ? need(f.to_amount || str(suggest()), 'Montant reçu invalide.') : amount;
       const payload = {
         ...f,
+        fee: !operation && transfer && f.fee ? need(f.fee, 'Frais invalides.') : null,
         amount,
         to_amount,
         to_wallet_id: transfer ? f.to_wallet_id || null : null,
@@ -301,6 +354,11 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
             <Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggest()) || '0,00'} />
           </Field>
         )}
+        {transfer && !operation && (
+          <Field label={`Frais d’envoi ou de retrait (${unit(from)}, facultatif)`} hint="Retirés en plus du compte de départ.">
+            <Amount value={f.fee} onChange={up('fee')} />
+          </Field>
+        )}
         {!transfer && (
           <Field label="Catégorie"><Select value={f.category || categories[0]} onChange={up('category')} options={categories.map((c) => [c, c])} /></Field>
         )}
@@ -325,7 +383,10 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   const [f, set] = useState({
     label: debt?.label || '', creditor: debt?.creditor || '', note: debt?.note || '', currency: debt?.currency || 'EUR',
     amount: '', mode: 'total', count: '1', first: today(),
+    walletId: '', moved: '', date: today(),
   });
+  const accounts = ctx.data.wallets.filter((w) => !w.tontine && !w.archived);
+  const account = accounts.find((w) => w.id === f.walletId);
   const up = (key) => (value) => set((s) => ({ ...s, [key]: value }));
   const count = Math.max(1, Math.min(120, Number.parseInt(f.count, 10) || 1));
 
@@ -342,13 +403,20 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
     }));
   };
   const plan = debt ? [] : schedule();
+  // Somme passée par le compte, convertie s'il est dans l'autre devise.
+  const total = plan.reduce((s, p) => s + p.amount, 0);
+  const foreign = account && account.currency !== f.currency;
+  const proposed = foreign && total ? str(Math.round(convert(total, f.currency, account.currency, ctx.data.settings.xof_per_eur) * 100) / 100) : '';
 
   const save = () =>
     ctx.act(async () => {
       const base = { label: f.label, creditor: f.creditor, note: f.note };
       if (debt) return api('PUT', `/debts/${debt.id}`, base);
       if (!plan.length || plan.some((p) => p.amount <= 0)) throw new Error('Montant invalide.');
-      return api('POST', '/debts', { ...base, direction, currency: f.currency, installments: plan });
+      const loan = account
+        ? { wallet_id: account.id, amount: foreign ? need(f.moved || proposed) : Math.round(total * 100) / 100, date: f.date }
+        : null;
+      return api('POST', '/debts', { ...base, direction, currency: f.currency, installments: plan, loan });
     }, onClose);
 
   return (
@@ -372,6 +440,28 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
                 {plan.length} × {format(plan[0].amount, f.currency)}
                 {plan.length > 1 && `, une par mois jusqu’au ${formatDay(plan.at(-1).due_date)}`}
               </p>
+            )}
+          </>
+        )}
+        {!debt && accounts.length > 0 && (
+          <>
+            <Field label={owed ? 'D’où est sorti l’argent prêté ?' : 'Sur quel compte est arrivé l’argent ?'}>
+              <Select
+                value={f.walletId}
+                onChange={up('walletId')}
+                required
+                options={[['', 'Choisir…'], ['none', owed ? 'Aucun compte (déjà compté, ou pas d’argent)' : 'Aucun (achat à crédit, ou déjà compté)'], ...walletOptions(accounts)]}
+              />
+            </Field>
+            {account && (
+              <div className="row">
+                {foreign && (
+                  <Field label={`Montant sur ce compte (${account.currency === 'XOF' ? 'FCFA' : '€'})`}>
+                    <Amount value={f.moved} onChange={up('moved')} placeholder={proposed} />
+                  </Field>
+                )}
+                <Field label="Date"><Input type="date" value={f.date} onChange={up('date')} max={today()} required /></Field>
+              </div>
             )}
           </>
         )}
@@ -411,7 +501,7 @@ export function InstallmentForm({ installment, debt, onClose, ctx }) {
 export function PayForm({ installment, debt, onClose, ctx }) {
   const { wallets, settings } = ctx.data;
   const options = walletOptions(wallets);
-  const preferred = wallets.find((w) => !w.archived && w.currency === debt.currency)?.id;
+  const preferred = wallets.find((w) => !w.archived && !w.tontine && w.currency === debt.currency)?.id;
   const [walletId, setWallet] = useState(preferred || options[0]?.[0] || '');
   const [settled, setSettled] = useState(str(installment.amount));
   const [debited, setDebited] = useState('');
