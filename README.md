@@ -47,6 +47,15 @@ Sans SMTP, les liens de confirmation s'affichent dans le terminal.
 
 Sur téléphone : « Ajouter à l'écran d'accueil ». Une connexion internet est nécessaire.
 
+## Environnements
+| Branche | Vercel | Base Neon |
+|---|---|---|
+| `stage` | Preview (essais) | branche `stage` |
+| `main` | Production | branche par défaut |
+
+Chaque environnement a ses propres variables et son propre `BETTER_AUTH_SECRET`. Sur `stage`,
+`BETTER_AUTH_URL` n'est pas nécessaire : l'adresse de la branche est détectée automatiquement.
+
 ## Sécurité
 Mots de passe hachés (Better Auth), adresse e-mail à confirmer, double authentification
 par application avec codes de secours, limitation des tentatives, sessions révocables,
