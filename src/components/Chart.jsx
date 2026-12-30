@@ -42,7 +42,7 @@ export function Chart({ points, currency, label }) {
       <svg width={width} height={H} role="img" aria-label={label} onPointerMove={move} onPointerDown={move} onPointerLeave={() => setHover(null)}>
         {[max, (max + min) / 2, min].map((v) => <line key={v} className="grid" x1="0" x2={width} y1={y(v)} y2={y(v)} />)}
         <path className="area" d={`${line}L${x(points.length - 1)},${H - PAD.bottom}L${x(0)},${H - PAD.bottom}Z`} />
-        <path className="line" d={line} />
+        <path className="line" pathLength="1" d={line} />
         {hover !== null && <line className="cross" x1={x(active)} x2={x(active)} y1={PAD.top} y2={H - PAD.bottom} />}
         <circle className="dot" cx={x(active)} cy={y(points[active].value)} r="5" />
         <text x="0" y={H - 6}>{formatDay(points[0].date, { day: 'numeric', month: 'short' })}</text>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { convert, download, format, formatDay, today } from '../lib/money.js';
+import { convert, format, formatDay, today } from '../lib/money.js';
+import ReportSheet from '../components/ReportSheet.jsx';
 import { Empty, Input, Segmented, Select } from '../components/ui.jsx';
 import { OperationList } from '../components/lists.jsx';
 import { OperationForm, walletOptions } from '../components/forms.jsx';
@@ -11,6 +12,7 @@ export default function Operations({ ctx }) {
   const [walletId, setWallet] = useState('');
   const [month, setMonth] = useState(today().slice(0, 7));
   const [search, setSearch] = useState('');
+  const [report, setReport] = useState(false);
   const [editing, setEditing] = useState(null);
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
 
@@ -27,16 +29,6 @@ export default function Operations({ ctx }) {
       .filter((o) => o.kind === k)
       .reduce((s, o) => s + convert(o.amount, byId[o.wallet_id].currency, settings.display_currency, settings.xof_per_eur), 0);
 
-  const exportCsv = () => {
-    // Une cellule commençant par = + - @ serait exécutée comme formule par le tableur.
-    const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
-    const rows = list.map((o) =>
-      [
-        o.occurred_on, o.kind, byId[o.wallet_id]?.name, byId[o.to_wallet_id]?.name,
-      ].map(cell).concat([String(o.amount).replace('.', ',')], [byId[o.wallet_id]?.currency, o.category, o.label].map(cell)).join(';'),
-    );
-    download(`gesfi-${month || 'tout'}.csv`, `﻿date;type;compte;vers;montant;devise;categorie;libelle\n${rows.join('\n')}`, 'text/csv');
-  };
 
   return (
     <>
@@ -58,7 +50,8 @@ export default function Operations({ ctx }) {
       ) : (
         <Empty title="Aucune opération ici">Changez les filtres ou ajoutez une opération avec le bouton +.</Empty>
       )}
-      {list.length > 0 && <button className="btn btn-quiet" onClick={exportCsv}><Download size={17} />Exporter en CSV</button>}
+      <button className="btn btn-quiet" onClick={() => setReport(true)}><Download size={17} />Bilan PDF ou Excel</button>
+      {report && <ReportSheet ctx={ctx} onClose={() => setReport(false)} />}
       {editing && <OperationForm operation={editing} ctx={ctx} onClose={() => setEditing(null)} />}
     </>
   );

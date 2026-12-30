@@ -14,12 +14,15 @@
     "@hono/node-server": "^2.2.0",
     "better-auth": "^1.7.32",
     "hono": "^5.0.7",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "lucide-react": "^1.97.0",
     "nodemailer": "^11.4.1",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "write-excel-file": "^4.1.24",
     "zod": "^4.6.7"
   },
   "devDependencies": {

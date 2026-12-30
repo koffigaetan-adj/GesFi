@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay } from '../lib/money.js';
-import { Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert } from '../lib/money.js';
+import { Alert, Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
 import WalletLogo from './WalletLogo.jsx';
 import { BANKS, BANK_GROUPS } from '../data/banks.js';
 
@@ -99,10 +99,40 @@ export function WalletForm({ wallet, parent, onClose, ctx }) {
           <button type="button" className="btn btn-quiet" onClick={() => save(!wallet.archived).catch(ctx.fail)}>
             {wallet.archived ? 'Réactiver' : 'Archiver'}
           </button>
-          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/wallets/${wallet.id}`), onClose).catch(ctx.fail)}>Supprimer</ConfirmButton>
+          <DeleteWallet wallet={wallet} ctx={ctx} onDone={onClose} className="btn btn-quiet-danger">Supprimer</DeleteWallet>
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** Supprime un compte et son historique, après une alerte qui dit exactement ce qui part. */
+export function DeleteWallet({ wallet, ctx, onDone, children, ...props }) {
+  const [open, setOpen] = useState(false);
+  const { wallets, operations, installments } = ctx.data;
+  const own = operations.filter((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id);
+  const transfers = own.filter((o) => o.kind === 'transfer').length;
+  const paid = installments.filter((i) => own.some((o) => o.id === i.operation_id && o.wallet_id === wallet.id)).length;
+  const blocked = wallets.some((w) => w.parent_id === wallet.id);
+  const remove = () => ctx.act(() => api('DELETE', `/wallets/${wallet.id}?history=1`), onDone).catch(ctx.fail);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} {...props}>{children}</button>
+      {open && (
+        <Alert title={blocked ? 'Suppression impossible' : `Supprimer « ${wallet.name} » ?`} action={blocked ? null : 'Supprimer'} onConfirm={remove} onClose={() => setOpen(false)}>
+          {blocked ? (
+            <p>Ce compte a des sous-comptes (y compris archivés) : supprimez-les d’abord.</p>
+          ) : (
+            <>
+              <p>{own.length ? `Le compte et ses ${own.length} opération(s) seront supprimés définitivement.` : 'Le compte sera supprimé définitivement.'}</p>
+              {transfers > 0 && <p>Les virements avec vos autres comptes y restent, comme entrées ou sorties : leurs soldes ne changent pas.</p>}
+              {paid > 0 && <p>{paid} échéance(s) payée(s) depuis ce compte redeviendront à régler.</p>}
+              {own.length > 0 && <p>Pour garder l’historique, videz le compte puis archivez-le.</p>}
+            </>
+          )}
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -127,6 +157,17 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
   const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const unit = (w) => (w?.currency === 'XOF' ? 'FCFA' : '€');
   const keep = [operation?.wallet_id, operation?.to_wallet_id];
+
+  const budgetHint = () => {
+    const amount = parseAmount(f.amount);
+    if (f.kind !== 'expense' || !from || !(amount > 0)) return null;
+    const others = { ...ctx.data, operations: ctx.data.operations.filter((o) => o.id !== operation?.id) };
+    const budget = budgetStatus(others, f.occurred_on.slice(0, 7)).find((b) => b.category === (f.category || categories[0]));
+    if (!budget) return null;
+    const after = budget.spent + convert(amount, from.currency, budget.currency, ctx.data.settings.xof_per_eur);
+    if (after > budget.amount) return <p className="error" role="status">Avec cette dépense, le budget {budget.category} est dépassé de {format(after - budget.amount, budget.currency)}.</p>;
+    return <p className="hint">Budget {budget.category} : il restera {format(budget.amount - after, budget.currency)}.</p>;
+  };
 
   if (!first)
     return (
@@ -179,6 +220,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
         {!transfer && (
           <Field label="Catégorie"><Select value={f.category || categories[0]} onChange={up('category')} options={categories.map((c) => [c, c])} /></Field>
         )}
+        {budgetHint()}
         <div className="row">
           <Field label="Libellé (facultatif)"><Input value={f.label} onChange={up('label')} maxLength={120} /></Field>
           <Field label="Date"><Input type="date" value={f.occurred_on} onChange={up('occurred_on')} max={today()} required /></Field>

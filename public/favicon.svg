@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="92 92 328 328">
+  <style>
+    .g { stroke: #404550; }
+    .b { stroke: #e3a21a; }
+    @media (prefers-color-scheme: dark) { .g { stroke: #ffffff; } .b { stroke: #ffd36b; } }
+  </style>
+  <g fill="none" stroke-width="66" stroke-linecap="round" stroke-linejoin="round">
+    <path class="g" d="M345 171A122 122 0 1 0 378 256"/>
+    <path class="b" d="M378 256H266"/>
+  </g>
+</svg>

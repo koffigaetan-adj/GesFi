@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { KINDS, balanceAt, convert, effect, format, formatDay, weeklyDates } from '../lib/money.js';
 import { Empty, Sheet } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
-import { OperationForm, WalletForm } from '../components/forms.jsx';
+import { DeleteWallet, OperationForm, WalletForm } from '../components/forms.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
 
 export default function Accounts({ ctx }) {
@@ -21,7 +21,7 @@ export default function Accounts({ ctx }) {
   const row = (w, child) => {
     const balance = balanceAt(w, operations);
     return (
-      <li key={w.id} className={child ? 'child' : ''}>
+      <li key={w.id} className={child ? 'account child' : 'account'}>
         <button onClick={() => setOpen(w.id)}>
           <WalletLogo small={child} wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
           <span className="grow">
@@ -34,6 +34,10 @@ export default function Accounts({ ctx }) {
             {w.currency !== main && <small className="num">≈ {format(convert(balance, w.currency, main, settings.xof_per_eur), main)}</small>}
           </span>
         </button>
+        <div className="row-actions">
+          <button type="button" className="icon-btn" onClick={() => setForm({ wallet: w })} aria-label={`Modifier ${w.name}`} title="Modifier"><Pencil size={17} /></button>
+          <DeleteWallet wallet={w} ctx={ctx} className="icon-btn danger" aria-label={`Supprimer ${w.name}`} title="Supprimer"><Trash2 size={17} /></DeleteWallet>
+        </div>
       </li>
     );
   };

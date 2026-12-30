@@ -1,0 +1,186 @@
+import { useState } from 'react';
+import { Check, Pencil, Plus } from 'lucide-react';
+import { api } from '../lib/api.js';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today } from '../lib/money.js';
+import { Amount, ConfirmButton, Empty, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
+import { walletOptions } from '../components/forms.jsx';
+
+const str = (n) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
+const need = (text) => {
+  const n = parseAmount(text);
+  if (!(n > 0)) throw new Error('Montant invalide.');
+  return n;
+};
+
+export default function Planned({ ctx }) {
+  const { recurring, wallets, settings } = ctx.data;
+  const [dialog, setDialog] = useState(null);
+  const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
+  const budgets = budgetStatus(ctx.data);
+  const month = today().slice(0, 7);
+
+  const confirm = (r, skip) =>
+    ctx
+      .act(() => api('POST', `/recurring/${r.id}/confirm`, { due: r.next_due, skip, paid_on: r.next_due < today() ? r.next_due : today() }))
+      .catch(ctx.fail);
+
+  return (
+    <>
+      <div className="card-head">
+        <h2>Chaque mois</h2>
+        <button className="btn btn-primary" onClick={() => setDialog({ type: 'recurring' })}><Plus size={18} />Ajouter</button>
+      </div>
+      {!recurring.length ? (
+        <Empty title="Rien de répété pour l’instant">Salaire, loyer, abonnements, mise de côté : définissez-les une fois, validez-les d’un clic chaque mois.</Empty>
+      ) : (
+        <section className="card">
+          <ul className="list">
+            {recurring.map((r) => {
+              const done = r.next_due.slice(0, 7) > month;
+              const late = r.next_due < today();
+              return (
+                <li key={r.id} className="inst">
+                  <span className="grow">
+                    <strong>{r.label || (r.kind === 'transfer' ? 'Virement' : r.category)}</strong>
+                    <small>
+                      <span className={`num ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.amount, byId[r.wallet_id]?.currency)}</span>
+                      {' · '}{byId[r.wallet_id]?.name}
+                    </small>
+                    <small className={late ? 'late' : ''}>{done ? 'Prochain : ' : late ? 'En retard · prévu le ' : 'Prévu le '}{formatDay(r.next_due, { day: 'numeric', month: 'long' })}</small>
+                  </span>
+                  <button className="icon-btn" aria-label="Modifier" onClick={() => setDialog({ type: 'recurring', item: r })}><Pencil size={16} /></button>
+                  {!done && <button className="btn btn-primary" onClick={() => confirm(r, false)}><Check size={16} />Valider</button>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      <div className="card-head section-gap">
+        <h2>Budgets du mois</h2>
+        <button className="btn btn-primary" onClick={() => setDialog({ type: 'budget' })}><Plus size={18} />Ajouter</button>
+      </div>
+      {!budgets.length ? (
+        <Empty title="Aucun budget">Fixez un plafond par catégorie, par exemple pour les courses. Vous serez prévenu dès 80 %.</Empty>
+      ) : (
+        <section className="card">
+          <ul className="list">
+            {budgets.map((b) => (
+              <li key={b.category}>
+                <button onClick={() => setDialog({ type: 'budget', item: b })}>
+                  <span className="grow">
+                    <strong>{b.category}</strong>
+                    <progress className={b.level} max={b.amount} value={Math.min(b.spent, b.amount)} />
+                    <small className={b.level === 'over' ? 'late' : ''}>
+                      {b.level === 'over' ? `Dépassé de ${format(b.spent - b.amount, b.currency)}` : `Il reste ${format(b.amount - b.spent, b.currency)}${b.level === 'near' ? (b.spent >= b.amount ? ' · plafond atteint' : ' · bientôt atteint') : ''}`}
+                    </small>
+                  </span>
+                  <span className="num">{format(b.spent, b.currency)} / {format(b.amount, b.currency)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {dialog?.type === 'recurring' && <RecurringForm item={dialog.item} ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'budget' && <BudgetForm item={dialog.item} ctx={ctx} currency={settings.display_currency} onClose={() => setDialog(null)} />}
+    </>
+  );
+}
+
+function RecurringForm({ item, ctx, onClose }) {
+  const { wallets, settings } = ctx.data;
+  const options = walletOptions(wallets, [item?.wallet_id, item?.to_wallet_id]);
+  const [f, set] = useState({
+    kind: item?.kind || 'expense',
+    wallet_id: item?.wallet_id || options[0]?.[0] || '',
+    to_wallet_id: item?.to_wallet_id || '',
+    amount: str(item?.amount),
+    to_amount: str(item?.to_amount),
+    category: item?.category || '',
+    label: item?.label || '',
+    day: String(item?.day_of_month || 1),
+  });
+  const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));
+  const from = wallets.find((w) => w.id === f.wallet_id);
+  const to = wallets.find((w) => w.id === f.to_wallet_id);
+  const transfer = f.kind === 'transfer';
+  const cross = transfer && from && to && from.currency !== to.currency;
+  const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const typed = parseAmount(f.amount);
+  const suggestion = cross && typed > 0
+    ? Math.round((from.currency === 'EUR' ? typed * settings.xof_per_eur : typed / settings.xof_per_eur) * 100) / 100
+    : '';
+
+  const save = () =>
+    ctx.act(() => {
+      const amount = need(f.amount);
+      const day = Number(f.day);
+      const payload = {
+        kind: f.kind,
+        wallet_id: f.wallet_id,
+        to_wallet_id: transfer ? f.to_wallet_id : null,
+        amount,
+        to_amount: transfer ? (cross ? need(f.to_amount || str(suggestion)) : amount) : null,
+        category: transfer ? '' : f.category || categories[0],
+        label: f.label,
+        // Le jour n'a pas changé : on garde le mois déjà prévu.
+        next_due: item && day === item.day_of_month ? item.next_due : nextMonthly(day),
+      };
+      return api(item ? 'PUT' : 'POST', item ? `/recurring/${item.id}` : '/recurring', payload);
+    }, onClose);
+
+  return (
+    <Sheet title={item ? 'Modifier' : 'Chaque mois'} onClose={onClose}>
+      {!options.length ? (
+        <p>Créez d’abord un compte.</p>
+      ) : (
+        <Form onSubmit={save} submit="Enregistrer">
+          <Segmented label="Type" value={f.kind} onChange={up('kind')} options={[['expense', 'Sortie'], ['income', 'Entrée'], ['transfer', 'Virement']]} />
+          <Field label="Libellé"><Input value={f.label} onChange={up('label')} maxLength={120} placeholder="Loyer, salaire…" required /></Field>
+          <div className="row">
+            <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
+            <Field label="Jour du mois"><Select value={f.day} onChange={up('day')} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} /></Field>
+          </div>
+          <Field label={transfer ? 'Depuis' : 'Compte'}><Select value={f.wallet_id} onChange={up('wallet_id')} options={options} /></Field>
+          {transfer && <Field label="Vers"><Select value={f.to_wallet_id} onChange={up('to_wallet_id')} required options={[['', 'Choisir…'], ...options.filter(([v]) => v !== f.wallet_id)]} /></Field>}
+          {cross && <Field label="Montant reçu"><Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggestion)} /></Field>}
+          {!transfer && <Field label="Catégorie"><Select value={f.category || categories[0]} onChange={up('category')} options={categories.map((c) => [c, c])} /></Field>}
+        </Form>
+      )}
+      {item && (
+        <div className="danger-row">
+          {item.next_due.slice(0, 7) <= today().slice(0, 7) && (
+            <button type="button" className="btn btn-quiet" onClick={() => ctx.act(() => api('POST', `/recurring/${item.id}/confirm`, { due: item.next_due, skip: true, paid_on: today() }), onClose).catch(ctx.fail)}>Passer ce mois</button>
+          )}
+          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/recurring/${item.id}`), onClose).catch(ctx.fail)}>Supprimer</ConfirmButton>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function BudgetForm({ item, currency, ctx, onClose }) {
+  const [category, setCategory] = useState(item?.category || EXPENSE_CATEGORIES[1]);
+  const [amount, setAmount] = useState(str(item?.amount));
+  const [unit, setUnit] = useState(item?.currency || currency);
+  const save = () => ctx.act(() => api('PUT', '/budgets', { category, amount: need(amount), currency: unit }), onClose);
+  return (
+    <Sheet title={item ? `Budget ${item.category}` : 'Nouveau budget'} onClose={onClose}>
+      <Form onSubmit={save} submit="Enregistrer">
+        {!item && <Field label="Catégorie"><Select value={category} onChange={setCategory} options={EXPENSE_CATEGORIES.map((c) => [c, c])} /></Field>}
+        <div className="row">
+          <Field label="Plafond par mois"><Amount value={amount} onChange={setAmount} required /></Field>
+          <Field label="Devise"><Select value={unit} onChange={setUnit} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+        </div>
+      </Form>
+      {item && (
+        <div className="danger-row">
+          <ConfirmButton onConfirm={() => ctx.act(() => api('POST', '/budgets/delete', { category: item.category }), onClose).catch(ctx.fail)}>Supprimer ce budget</ConfirmButton>
+        </div>
+      )}
+    </Sheet>
+  );
+}

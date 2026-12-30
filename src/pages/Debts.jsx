@@ -67,7 +67,7 @@ export default function Debts({ ctx }) {
                     </small>
                   </span>
                   {i.operation_id ? (
-                    <ConfirmButton className="btn btn-quiet" onConfirm={() => ctx.act(() => api('POST', `/installments/${i.id}/unpay`)).catch(ctx.fail)}>
+                    <ConfirmButton className="btn btn-quiet" title="Annuler ce paiement ?" message="L’échéance redeviendra à régler et la somme reviendra sur le compte." action="Annuler le paiement" onConfirm={() => ctx.act(() => api('POST', `/installments/${i.id}/unpay`)).catch(ctx.fail)}>
                       <Undo2 size={16} />Annuler
                     </ConfirmButton>
                   ) : (
@@ -82,7 +82,7 @@ export default function Debts({ ctx }) {
           </ul>
           <div className="danger-row">
             <button className="btn btn-quiet" onClick={() => setDialog({ type: 'inst', debt })}><Plus size={16} />Échéance</button>
-            <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/debts/${debt.id}`)).catch(ctx.fail)}>Supprimer la dette</ConfirmButton>
+            <ConfirmButton title="Supprimer cette dette ?" message="La dette et ses échéances seront supprimées. Les paiements déjà faits restent dans les opérations." onConfirm={() => ctx.act(() => api('DELETE', `/debts/${debt.id}`)).catch(ctx.fail)}>Supprimer la dette</ConfirmButton>
           </div>
         </section>
       ))}

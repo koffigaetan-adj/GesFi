@@ -57,22 +57,68 @@ const found = (rows) => {
 const ownWallet = async (q, uid, walletId) =>
   found(await q('select * from wallet where id = $1 and user_id = $2 for update', [walletId, uid]));
 
-const SETTINGS_DEFAULT = { xof_per_eur: 655.957, display_currency: 'EUR', check_frequency: 'weekly', check_day: 7 };
+const cents = (n) => Math.round(n * 100) / 100;
+
+/** Somme des opérations d'un compte jusqu'à une date, hors écarts de pointage. */
+async function moves(q, walletId, upTo) {
+  const [{ total }] = await q(
+    `select coalesce(sum(case when to_wallet_id = $1 then to_amount when kind = 'income' then amount else -amount end), 0) as total
+     from operation where (wallet_id = $1 or to_wallet_id = $1) and kind <> 'adjustment' and occurred_on <= $2`,
+    [walletId, upTo],
+  );
+  return total;
+}
+
+/**
+ * Un pointage fait foi : à sa date, le compte vaut le solde constaté. Après tout changement,
+ * les écarts sont recalculés, pour qu'une dépense oubliée et ajoutée ensuite ne compte pas deux fois.
+ */
+async function reconcile(q, uid, ...walletIds) {
+  for (const walletId of new Set(walletIds.filter(Boolean))) {
+    const [wallet] = await q('select * from wallet where id=$1 and user_id=$2 for update', [walletId, uid]);
+    if (!wallet) continue;
+    const checks = await q('select * from balance_check where wallet_id=$1 order by checked_on, created_at', [walletId]);
+    let applied = 0;
+    for (const check of checks) {
+      const gap = cents(check.balance - wallet.initial_balance - (await moves(q, walletId, check.checked_on)) - applied);
+      applied = cents(applied + gap);
+      let opId = check.operation_id;
+      if (gap === 0 && opId) {
+        await q('delete from operation where id=$1', [opId]);
+        opId = null;
+      } else if (gap !== 0 && opId) {
+        await q('update operation set amount=$2 where id=$1', [opId, gap]);
+      } else if (gap !== 0) {
+        const [op] = await q(
+          `insert into operation (user_id, kind, wallet_id, amount, category, label, occurred_on)
+           values ($1,'adjustment',$2,$3,'Ajustement','Écart de pointage',$4) returning id`,
+          [uid, walletId, gap, check.checked_on],
+        );
+        opId = op.id;
+      }
+      await q('update balance_check set gap=$2, operation_id=$3 where id=$1', [check.id, gap, opId]);
+    }
+  }
+}
+
+const SETTINGS_DEFAULT = { xof_per_eur: 655.957, display_currency: 'EUR', check_frequency: 'weekly', check_day: 7, remind_days: 1 };
 
 // ───────── Lecture globale ─────────
 data.get('/data', async (c) => {
   const uid = c.get('uid');
-  const [wallets, operations, debts, installments, checks, settings] = await Promise.all(
+  const [wallets, operations, debts, installments, checks, recurring, budgets, settings] = await Promise.all(
     [
       'select * from wallet where user_id = $1 order by created_at',
       'select * from operation where user_id = $1 order by occurred_on desc, created_at desc',
       'select * from debt where user_id = $1 order by created_at desc',
       'select * from installment where user_id = $1 order by due_date',
       'select * from balance_check where user_id = $1 order by checked_on desc, created_at desc',
-      'select xof_per_eur, display_currency, check_frequency, check_day from user_settings where user_id = $1',
+      'select * from recurring where user_id = $1 order by next_due, created_at',
+      'select category, amount, currency from budget where user_id = $1 order by category',
+      'select xof_per_eur, display_currency, check_frequency, check_day, remind_days from user_settings where user_id = $1',
     ].map((sql) => query(sql, [uid])),
   );
-  return c.json({ wallets, operations, debts, installments, checks, settings: settings[0] || SETTINGS_DEFAULT });
+  return c.json({ wallets, operations, debts, installments, checks, recurring, budgets, settings: settings[0] || SETTINGS_DEFAULT });
 });
 
 // ───────── Comptes et sous-comptes ─────────
@@ -116,10 +162,20 @@ data.put('/wallets/:id', async (c) => {
       );
       if (used.length) throw new Refused('Ce compte a déjà un historique : sa devise ne peut plus changer.', 409);
     }
+    if (w.archived && !old.archived) {
+      const [{ total }] = await q(
+        `select coalesce(sum(case when to_wallet_id = $1 then to_amount when kind in ('income','adjustment') then amount else -amount end), 0) as total
+         from operation where wallet_id = $1 or to_wallet_id = $1`,
+        [walletId],
+      );
+      if (cents(w.initial_balance + total) !== 0)
+        throw new Refused('Il reste de l’argent sur ce compte : virez-le ailleurs avant d’archiver.', 409);
+    }
     await q(
       `update wallet set name=$2, bank=$3, currency=$4, kind=$5, initial_balance=$6, goal=$7, archived=$8 where id=$1`,
       [walletId, w.name, w.bank, w.currency, w.kind, w.initial_balance, w.goal, w.archived],
     );
+    await reconcile(q, uid, walletId);
   });
   return c.json({ ok: true });
 });
@@ -131,8 +187,19 @@ data.delete('/wallets/:id', async (c) => {
     await ownWallet(q, uid, walletId);
     if ((await q('select 1 from wallet where parent_id = $1 limit 1', [walletId])).length)
       throw new Refused('Supprimez d’abord ses sous-comptes.', 409);
-    if ((await q('select 1 from operation where wallet_id = $1 or to_wallet_id = $1 limit 1', [walletId])).length)
-      throw new Refused('Ce compte a un historique : archivez-le au lieu de le supprimer.', 409);
+    if ((await q('select 1 from operation where wallet_id = $1 or to_wallet_id = $1 limit 1', [walletId])).length) {
+      // Supprimer l'historique doit être demandé explicitement.
+      if (c.req.query('history') !== '1') throw new Refused('Ce compte a un historique : archivez-le au lieu de le supprimer.', 409);
+      // Les virements restent sur les autres comptes, en entrées ou sorties : leurs soldes ne bougent pas.
+      await q(
+        `update operation set kind='income', wallet_id=to_wallet_id, amount=to_amount, to_wallet_id=null, to_amount=null, category='Autre'
+         where wallet_id=$1 and kind='transfer'`,
+        [walletId],
+      );
+      await q(`update operation set kind='expense', to_wallet_id=null, to_amount=null, category='Autre' where to_wallet_id=$1`, [walletId]);
+      await q('delete from balance_check where wallet_id=$1', [walletId]);
+      await q('delete from operation where wallet_id=$1', [walletId]);
+    }
     await q('delete from wallet where id = $1', [walletId]);
   });
   return c.json({ ok: true });
@@ -173,6 +240,7 @@ data.post('/operations', async (c) => {
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [uid, ...(await operationValues(q, uid, op))],
     );
+    await reconcile(q, uid, op.wallet_id, op.to_wallet_id);
   });
   return c.json({ ok: true }, 201);
 });
@@ -182,7 +250,7 @@ data.put('/operations/:id', async (c) => {
   const opId = paramId(c);
   const op = await body(c, operationSchema);
   await transaction(async (q) => {
-    const old = found(await q('select kind from operation where id=$1 and user_id=$2 for update', [opId, uid]));
+    const old = found(await q('select kind, wallet_id, to_wallet_id from operation where id=$1 and user_id=$2 for update', [opId, uid]));
     if (old.kind === 'adjustment') throw new Refused('Un ajustement de pointage se supprime, il ne se modifie pas.');
     if ((await q('select 1 from installment where operation_id = $1', [opId])).length)
       throw new Refused('Ce paiement est lié à une échéance : annulez-le depuis Dettes.', 409);
@@ -191,12 +259,111 @@ data.put('/operations/:id', async (c) => {
          category=$8, label=$9, occurred_on=$10 where id=$1 and user_id=$2`,
       [opId, uid, ...(await operationValues(q, uid, op))],
     );
+    await reconcile(q, uid, old.wallet_id, old.to_wallet_id, op.wallet_id, op.to_wallet_id);
   });
   return c.json({ ok: true });
 });
 
 data.delete('/operations/:id', async (c) => {
-  found(await query('delete from operation where id=$1 and user_id=$2 returning id', [paramId(c), c.get('uid')]));
+  const uid = c.get('uid');
+  const opId = paramId(c);
+  await transaction(async (q) => {
+    const op = found(await q('select * from operation where id=$1 and user_id=$2 for update', [opId, uid]));
+    // Supprimer un écart, c'est annuler le pointage qui l'a créé.
+    if (op.kind === 'adjustment') await q('delete from balance_check where operation_id=$1', [opId]);
+    await q('delete from operation where id=$1', [opId]);
+    await reconcile(q, uid, op.wallet_id, op.to_wallet_id);
+  });
+  return c.json({ ok: true });
+});
+
+// ───────── Opérations qui se répètent ─────────
+const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ next_due: day });
+
+async function recurringValues(q, uid, r) {
+  // Mêmes contrôles qu'une opération (propriété des comptes, devises).
+  const [kind, wallet, to, amount, toAmount, category, label] = await operationValues(q, uid, { ...r, occurred_on: r.next_due });
+  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due];
+}
+
+/** Même jour le mois suivant ; le 31 devient le dernier jour des mois plus courts. */
+function followingMonth(date, dayOfMonth) {
+  const [y, m] = date.split('-').map(Number);
+  const length = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(dayOfMonth, length))).toISOString().slice(0, 10);
+}
+
+data.post('/recurring', async (c) => {
+  const uid = c.get('uid');
+  const r = await body(c, recurringSchema);
+  await transaction(async (q) => {
+    await q(
+      `insert into recurring (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, day_of_month, next_due)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [uid, ...(await recurringValues(q, uid, r))],
+    );
+  });
+  return c.json({ ok: true }, 201);
+});
+
+data.put('/recurring/:id', async (c) => {
+  const uid = c.get('uid');
+  const recId = paramId(c);
+  const r = await body(c, recurringSchema);
+  await transaction(async (q) => {
+    found(await q('select id from recurring where id=$1 and user_id=$2 for update', [recId, uid]));
+    await q(
+      `update recurring set kind=$3, wallet_id=$4, to_wallet_id=$5, amount=$6, to_amount=$7, category=$8, label=$9,
+         day_of_month=$10, next_due=$11 where id=$1 and user_id=$2`,
+      [recId, uid, ...(await recurringValues(q, uid, r))],
+    );
+  });
+  return c.json({ ok: true });
+});
+
+data.delete('/recurring/:id', async (c) => {
+  found(await query('delete from recurring where id=$1 and user_id=$2 returning id', [paramId(c), c.get('uid')]));
+  return c.json({ ok: true });
+});
+
+// Valider (ou passer) le mois. "due" identifie le mois visé : un double clic ne compte qu'une fois.
+data.post('/recurring/:id/confirm', async (c) => {
+  const uid = c.get('uid');
+  const recId = paramId(c);
+  const p = await body(c, z.object({ due: day, paid_on: pastDay, skip: z.boolean() }));
+  await transaction(async (q) => {
+    const r = found(await q('select * from recurring where id=$1 and user_id=$2 for update', [recId, uid]));
+    if (r.next_due !== p.due) throw new Refused('Déjà validé.', 409);
+    if (!p.skip && (await q('select 1 from wallet where id in ($1,$2) and archived', [r.wallet_id, r.to_wallet_id])).length)
+      throw new Refused('Le compte de cette opération est archivé : modifiez-la.', 409);
+    if (!p.skip)
+      await q(
+        `insert into operation (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [uid, r.kind, r.wallet_id, r.to_wallet_id, r.amount, r.to_amount, r.category, r.label, p.paid_on],
+      );
+    if (!p.skip) await reconcile(q, uid, r.wallet_id, r.to_wallet_id);
+    await q('update recurring set next_due=$2 where id=$1', [recId, followingMonth(r.next_due, r.day_of_month)]);
+  });
+  return c.json({ ok: true });
+});
+
+// ───────── Budgets ─────────
+const category = text(40).min(1);
+
+data.put('/budgets', async (c) => {
+  const b = await body(c, z.object({ category, amount: positive, currency }));
+  await query(
+    `insert into budget (user_id, category, amount, currency) values ($1,$2,$3,$4)
+     on conflict (user_id, category) do update set amount = excluded.amount, currency = excluded.currency`,
+    [c.get('uid'), b.category, b.amount, b.currency],
+  );
+  return c.json({ ok: true });
+});
+
+data.post('/budgets/delete', async (c) => {
+  const b = await body(c, z.object({ category }));
+  await query('delete from budget where user_id=$1 and category=$2', [c.get('uid'), b.category]);
   return c.json({ ok: true });
 });
 
@@ -294,6 +461,7 @@ data.post('/installments/:id/pay', async (c) => {
       [uid, wallet.id, debited, debt.label, p.paid_on],
     );
     await q('update installment set operation_id=$2, amount=$3 where id=$1', [instId, op.id, p.settled]);
+    await reconcile(q, uid, wallet.id);
     // Paiement partiel : le reste redevient une échéance à la même date.
     const rest = Math.round((inst.amount - p.settled) * 100) / 100;
     if (rest > 0)
@@ -309,7 +477,10 @@ data.post('/installments/:id/unpay', async (c) => {
   const instId = paramId(c);
   await transaction(async (q) => {
     const inst = found(await q('select * from installment where id=$1 and user_id=$2 for update', [instId, uid]));
-    if (inst.operation_id) await q('delete from operation where id=$1 and user_id=$2', [inst.operation_id, uid]);
+    if (inst.operation_id) {
+      const [op] = await q('delete from operation where id=$1 and user_id=$2 returning wallet_id', [inst.operation_id, uid]);
+      await reconcile(q, uid, op?.wallet_id);
+    }
   });
   return c.json({ ok: true });
 });
@@ -324,28 +495,16 @@ data.post('/checks', async (c) => {
   await transaction(async (q) => {
     for (const e of entries) {
       const wallet = await ownWallet(q, uid, e.wallet_id);
-      const [{ moves }] = await q(
-        `select coalesce(sum(case
-             when to_wallet_id = $1 then to_amount
-             when kind in ('income','adjustment') then amount
-             else -amount end), 0) as moves
-         from operation where (wallet_id = $1 or to_wallet_id = $1) and occurred_on <= $2`,
+      // Refaire le pointage du jour remplace le précédent.
+      await q(
+        'delete from operation where id in (select operation_id from balance_check where wallet_id=$1 and checked_on=$2)',
         [wallet.id, checked_on],
       );
-      const gap = Math.round((e.balance - wallet.initial_balance - moves) * 100) / 100;
-      let opId = null;
-      if (gap !== 0) {
-        const [op] = await q(
-          `insert into operation (user_id, kind, wallet_id, amount, category, label, occurred_on)
-           values ($1,'adjustment',$2,$3,'Ajustement','Écart de pointage',$4) returning id`,
-          [uid, wallet.id, gap, checked_on],
-        );
-        opId = op.id;
-      }
-      await q(
-        'insert into balance_check (user_id, wallet_id, checked_on, balance, gap, operation_id) values ($1,$2,$3,$4,$5,$6)',
-        [uid, wallet.id, checked_on, e.balance, gap, opId],
-      );
+      await q('delete from balance_check where wallet_id=$1 and checked_on=$2', [wallet.id, checked_on]);
+      await q('insert into balance_check (user_id, wallet_id, checked_on, balance, gap) values ($1,$2,$3,$4,0)', [
+        uid, wallet.id, checked_on, e.balance,
+      ]);
+      await reconcile(q, uid, wallet.id);
     }
   });
   return c.json({ ok: true }, 201);
@@ -361,14 +520,15 @@ data.put('/settings', async (c) => {
         display_currency: currency,
         check_frequency: z.enum(['weekly', 'monthly', 'off']),
         check_day: z.number().int().min(1).max(31),
+        remind_days: z.number().int().min(0).max(30),
       })
       .refine((v) => v.check_frequency !== 'weekly' || v.check_day <= 7),
   );
   await query(
-    `insert into user_settings (user_id, xof_per_eur, display_currency, check_frequency, check_day) values ($1,$2,$3,$4,$5)
+    `insert into user_settings (user_id, xof_per_eur, display_currency, check_frequency, check_day, remind_days) values ($1,$2,$3,$4,$5,$6)
      on conflict (user_id) do update set xof_per_eur = excluded.xof_per_eur, display_currency = excluded.display_currency,
-       check_frequency = excluded.check_frequency, check_day = excluded.check_day`,
-    [c.get('uid'), s.xof_per_eur, s.display_currency, s.check_frequency, s.check_day],
+       check_frequency = excluded.check_frequency, check_day = excluded.check_day, remind_days = excluded.remind_days`,
+    [c.get('uid'), s.xof_per_eur, s.display_currency, s.check_frequency, s.check_day, s.remind_days],
   );
   return c.json({ ok: true });
 });
@@ -379,6 +539,8 @@ data.post('/wipe', async (c) => {
   await transaction(async (q) => {
     await q('delete from debt where user_id=$1', [uid]); // échéances en cascade
     await q('delete from balance_check where user_id=$1', [uid]);
+    await q('delete from recurring where user_id=$1', [uid]);
+    await q('delete from budget where user_id=$1', [uid]);
     await q('delete from operation where user_id=$1', [uid]);
     await q('delete from wallet where user_id=$1 and parent_id is not null', [uid]);
     await q('delete from wallet where user_id=$1', [uid]);

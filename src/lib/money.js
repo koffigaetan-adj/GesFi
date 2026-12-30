@@ -100,3 +100,28 @@ export function checkDue(settings, wallets, checks, now = today()) {
   // Un pointage fait jusqu'à deux jours en avance compte.
   return tracked && !checks.some((c) => c.checked_on >= addDays(schedule.last, -2));
 }
+
+/** Prochaine date (aujourd'hui compris) tombant ce jour du mois. */
+export function nextMonthly(day, now = today()) {
+  const [y, m] = now.split('-').map(Number);
+  const at = (offset) => new Date(y, m - 1 + offset, Math.min(day, new Date(y, m + offset, 0).getDate()), 12).toLocaleDateString('sv-SE');
+  return at(0) >= now ? at(0) : at(1);
+}
+
+/** Dépensé ce mois-ci face à chaque plafond, dans la devise du budget. */
+export function budgetStatus({ budgets, operations, wallets, settings }, month = today().slice(0, 7)) {
+  const currencyOf = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
+  return budgets.map((b) => {
+    const spent = operations
+      .filter((o) => o.kind === 'expense' && o.category === b.category && o.occurred_on.startsWith(month))
+      .reduce((s, o) => s + convert(o.amount, currencyOf[o.wallet_id], b.currency, settings.xof_per_eur), 0);
+    const ratio = spent / b.amount;
+    // Alerte avant le dépassement : à partir de 80 %.
+    return { ...b, spent, ratio, level: ratio > 1 ? 'over' : ratio >= 0.8 ? 'near' : 'ok' };
+  });
+}
+
+/** Échéances non payées en retard ou qui arrivent dans le délai de rappel. */
+export function urgentInstallments({ installments, settings }, now = today()) {
+  return installments.filter((i) => !i.operation_id && i.due_date <= addDays(now, settings.remind_days));
+}

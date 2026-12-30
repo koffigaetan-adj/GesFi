@@ -25,11 +25,11 @@ export async function sendActionMail({ to, subject, intro, label, url }) {
     to,
     subject,
     text: `${intro}\n\n${url}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez ce message.`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#14211f">
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#141416">
       <h1 style="font-size:20px">GesFi</h1>
       <p>${escape(intro)}</p>
-      <p><a href="${escape(url)}" style="display:inline-block;background:#0f5c4f;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none">${escape(label)}</a></p>
-      <p style="font-size:12px;color:#66756f">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>
+      <p><a href="${escape(url)}" style="display:inline-block;background:#1f1f23;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none">${escape(label)}</a></p>
+      <p style="font-size:12px;color:#63636b">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>
     </div>`,
   });
 }

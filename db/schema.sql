@@ -115,3 +115,36 @@ create index if not exists debt_user_idx on debt (user_id);
 create index if not exists installment_user_due_idx on installment (user_id, due_date);
 create index if not exists installment_operation_idx on installment (operation_id);
 create index if not exists balance_check_user_idx on balance_check (user_id, checked_on desc);
+
+-- Jours d'avance du rappel avant une échéance de dette.
+alter table user_settings add column if not exists remind_days smallint not null default 1 check (remind_days between 0 and 30);
+
+-- Opérations qui reviennent chaque mois, à valider d'un clic.
+create table if not exists recurring (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  kind text not null check (kind in ('income','expense','transfer')),
+  wallet_id uuid not null,
+  to_wallet_id uuid,
+  amount numeric(16,2) not null check (amount > 0),
+  to_amount numeric(16,2) check (to_amount > 0),
+  category text not null default '',
+  label text not null default '',
+  day_of_month smallint not null check (day_of_month between 1 and 31),
+  next_due date not null,
+  created_at timestamptz not null default now(),
+  foreign key (wallet_id, user_id) references wallet (id, user_id) on delete cascade,
+  foreign key (to_wallet_id, user_id) references wallet (id, user_id) on delete cascade,
+  check ((kind = 'transfer') = (to_wallet_id is not null)),
+  check ((kind = 'transfer') = (to_amount is not null))
+);
+create index if not exists recurring_user_idx on recurring (user_id);
+
+-- Plafond mensuel par catégorie de dépense.
+create table if not exists budget (
+  user_id text not null references "user"(id) on delete cascade,
+  category text not null,
+  amount numeric(16,2) not null check (amount > 0),
+  currency text not null check (currency in ('EUR','XOF')),
+  primary key (user_id, category)
+);

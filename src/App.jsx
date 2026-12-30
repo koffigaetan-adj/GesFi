@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Plus, Settings as Gear, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Menu, Plus, Repeat, Settings as Gear, Wallet } from 'lucide-react';
 import { authClient } from './lib/auth.js';
 import { api } from './lib/api.js';
-import { checkDue, checkSchedule, formatDay } from './lib/money.js';
+import { budgetStatus, checkDue, checkSchedule, format, formatDay, today, urgentInstallments } from './lib/money.js';
+import Planned from './pages/Planned.jsx';
 import Auth from './pages/Auth.jsx';
 import Overview from './pages/Overview.jsx';
 import Accounts from './pages/Accounts.jsx';
@@ -12,12 +13,24 @@ import Review from './pages/Review.jsx';
 import Settings from './pages/Settings.jsx';
 import { OperationForm } from './components/forms.jsx';
 import Logo from './components/Logo.jsx';
+import Art from './components/Art.jsx';
 import { Segmented } from './components/ui.jsx';
+import BurgerMenu from './components/BurgerMenu.jsx';
+
+const TAGLINES = {
+  '/comptes': 'Banques, mobile money, espèces et épargne.',
+  '/operations': 'Tout ce qui entre, sort ou se déplace.',
+  '/prevu': 'Ce qui revient chaque mois et vos budgets.',
+  '/dettes': 'Chaque échéance, jusqu’à la dernière.',
+  '/pointage': 'Comparez avec vos soldes réels.',
+  '/reglages': 'Votre application, à votre goût.',
+};
 
 const PAGES = [
   ['/', 'Aperçu', LayoutDashboard, Overview],
   ['/comptes', 'Comptes', Wallet, Accounts],
   ['/operations', 'Opérations', ArrowLeftRight, Operations],
+  ['/prevu', 'Prévu', Repeat, Planned],
   ['/dettes', 'Dettes', HandCoins, Debts],
   ['/pointage', 'Pointage', CalendarCheck, Review],
   ['/reglages', 'Réglages', Gear, Settings],
@@ -38,7 +51,11 @@ export default function App() {
     return () => removeEventListener('popstate', back);
   }, []);
 
-  if (session.isPending) return <div className="splash"><Logo /></div>;
+  // L'écran d'attente ne sert qu'au premier chargement : ensuite la session est revérifiée
+  // après chaque inscription ou connexion, et démonter le formulaire effacerait ses messages.
+  const ready = useRef(false);
+  if (!session.isPending) ready.current = true;
+  if (!ready.current) return <div className="splash"><Logo /></div>;
   if (!session.data || path === '/reinitialiser') return <Auth path={path} go={go} />;
   return <Shell key={session.data.user.id} user={session.data.user} path={path} go={go} />;
 }
@@ -48,6 +65,7 @@ function Shell({ user, path, go }) {
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState('');
   const [adding, setAdding] = useState(null);
+  const [menu, setMenu] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +90,18 @@ function Shell({ user, path, go }) {
     const t = setTimeout(() => setToast(''), 3500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!data || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const urgent = urgentInstallments(data);
+    if (!urgent.length || localStorage.getItem('gesfi-notified') === today()) return;
+    try {
+      new Notification('GesFi : échéance à régler', { body: `${urgent.length} échéance(s) à régler bientôt.`, icon: '/icon-192.png' });
+      localStorage.setItem('gesfi-notified', today());
+    } catch {
+      // Certains mobiles refusent ce type de notification : le bandeau reste affiché.
+    }
+  }, [data]);
 
   if (!data)
     return (
@@ -101,6 +131,10 @@ function Shell({ user, path, go }) {
   };
   const [route, title, , Page] = PAGES.find(([p]) => p === path) || PAGES[0];
   const due = checkDue(data.settings, data.wallets, data.checks);
+  const debtOf = Object.fromEntries(data.debts.map((d) => [d.id, d]));
+  const urgent = urgentInstallments(data);
+  const toConfirm = data.recurring.filter((r) => r.next_due <= today());
+  const alerts = budgetStatus(data).filter((b) => b.level !== 'ok');
   const showIn = (display_currency) =>
     api('PUT', '/settings', { ...data.settings, display_currency }).then(load).catch(ctx.fail);
 
@@ -109,7 +143,7 @@ function Shell({ user, path, go }) {
       <nav className="side" aria-label="Navigation">
         <Logo />
         <button className="side-add" onClick={() => ctx.addOperation()}><Plus size={18} />Nouvelle opération</button>
-        {[['Mon argent', PAGES.slice(0, 3)], ['À suivre', PAGES.slice(3, 5)], ['Préférences', PAGES.slice(5)]].map(([group, pages]) => (
+        {[['Mon argent', PAGES.slice(0, 3)], ['À suivre', PAGES.slice(3, 6)], ['Préférences', PAGES.slice(6)]].map(([group, pages]) => (
           <div className="side-group" key={group}>
             <p>{group}</p>
             {pages.map(([p, label, Icon]) => (
@@ -123,22 +157,48 @@ function Shell({ user, path, go }) {
             <strong>{user.name}</strong>
             <small>{user.email}</small>
           </div>
-          <button className="icon-btn" aria-label="Se déconnecter" title="Se déconnecter" onClick={() => authClient.signOut().then(() => go('/'))}><LogOut size={18} /></button>
+          <button className="icon-btn logout" aria-label="Se déconnecter" title="Se déconnecter" onClick={() => authClient.signOut().then(() => go('/'))}><LogOut size={18} /></button>
         </div>
       </nav>
 
       <main className="page">
-        <header className="page-head">
-          <h1>{title}</h1>
-          <div className="page-head-links">
-            <button className="icon-btn" onClick={() => go('/operations')} aria-label="Opérations"><ArrowLeftRight size={20} /></button>
-            <button className="icon-btn" onClick={() => go('/reglages')} aria-label="Réglages"><Gear size={20} /></button>
+        <div className="page-head-links">
+          <Logo />
+          <button className="icon-btn" onClick={() => setMenu(true)} aria-label="Menu" aria-haspopup="dialog"><Menu size={24} /></button>
+        </div>
+        <header key={`head-${route}`} className={`page-head ${TAGLINES[route] ? 'banner' : ''}`}>
+          <div>
+            <h1>{title}</h1>
+            {TAGLINES[route] && <p>{TAGLINES[route]}</p>}
           </div>
+          {TAGLINES[route] && <Art page={route} />}
         </header>
         {due && route !== '/pointage' && (
           <button className="callout" onClick={() => go('/pointage')}>
             <strong>Pointage à faire</strong>
             <span>Prévu le {formatDay(checkSchedule(data.settings).last, { weekday: 'long', day: 'numeric', month: 'long' })}. Vérifiez le solde réel de vos comptes.</span>
+          </button>
+        )}
+        {urgent.length > 0 && route !== '/dettes' && (
+          <button className="callout" onClick={() => go('/dettes')}>
+            <strong>{urgent.length > 1 ? `${urgent.length} échéances à régler` : 'Échéance à régler'}</strong>
+            {urgent.slice(0, 3).map((i) => (
+              <span key={i.id}>{debtOf[i.debt_id].label} : {format(i.amount, debtOf[i.debt_id].currency)}, {i.due_date < today() ? 'en retard depuis le' : 'le'} {formatDay(i.due_date, { day: 'numeric', month: 'long' })}</span>
+            ))}
+          </button>
+        )}
+        {toConfirm.length > 0 && route === '/' && (
+          <button className="callout" onClick={() => go('/prevu')}>
+            <strong>À valider : {toConfirm.length} opération{toConfirm.length > 1 ? 's' : ''} du mois</strong>
+            <span>{toConfirm.slice(0, 3).map((r) => r.label || r.category || 'Virement').join(', ')}</span>
+          </button>
+        )}
+        {alerts.length > 0 && route === '/' && (
+          <button className="callout" onClick={() => go('/prevu')}>
+            <strong>Budgets à surveiller</strong>
+            {alerts.slice(0, 3).map((b) => (
+              <span key={b.category}>{b.category} : {format(b.spent, b.currency)} sur {format(b.amount, b.currency)}{b.level === 'over' ? ' (dépassé)' : ''}</span>
+            ))}
           </button>
         )}
         {['/', '/comptes', '/dettes', '/operations'].includes(route) && (
@@ -151,13 +211,26 @@ function Shell({ user, path, go }) {
       </main>
 
       <nav className="tabs" aria-label="Navigation">
-        {[PAGES[0], PAGES[1], null, PAGES[3], PAGES[4]].map((item) => {
+        {[PAGES[0], PAGES[1], null, PAGES[4], PAGES[5]].map((item) => {
           if (!item)
             return <button key="add" className="fab" onClick={() => ctx.addOperation()} aria-label="Nouvelle opération"><Plus size={26} /></button>;
           const [p, label, Icon] = item;
           return <button key={p} aria-current={path === p ? 'page' : undefined} onClick={() => go(p)} data-due={p === '/pointage' && due}><Icon size={21} />{label}</button>;
         })}
       </nav>
+
+      {menu && (
+        <BurgerMenu onClose={() => setMenu(false)}>
+          {(close) => (
+            <>
+              {PAGES.map(([p, label, Icon]) => (
+                <button key={p} className="side-link" aria-current={route === p ? 'page' : undefined} onClick={() => { close(); go(p); }} data-due={p === '/pointage' && due}><Icon size={19} />{label}</button>
+              ))}
+              <button className="side-link logout" onClick={() => authClient.signOut().then(() => go('/'))}><LogOut size={19} />Se déconnecter</button>
+            </>
+          )}
+        </BurgerMenu>
+      )}
 
       {adding && <OperationForm preset={adding} ctx={ctx} onClose={() => setAdding(null)} />}
       <div className="toast" role="status" data-show={!!toast}>{toast}</div>

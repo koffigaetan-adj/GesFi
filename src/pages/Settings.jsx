@@ -3,8 +3,9 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api.js';
 import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
-import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount, today } from '../lib/money.js';
-import { Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
+import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
+import ReportSheet from '../components/ReportSheet.jsx';
+import { Alert, Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
 
 export default function Settings({ ctx }) {
   const { settings } = ctx.data;
@@ -13,11 +14,14 @@ export default function Settings({ ctx }) {
   const [theme, setTheme] = useState(getTheme);
   const [frequency, setFrequency] = useState(settings.check_frequency);
   const [day, setDay] = useState(String(settings.check_day));
+  const [remind, setRemind] = useState(String(settings.remind_days));
+  const canNotify = 'Notification' in window;
+  const [permission, setPermission] = useState(() => (canNotify ? Notification.permission : 'denied'));
   const next = checkSchedule({ check_frequency: frequency, check_day: Number(day) })?.next;
   // Passer d'un rythme à l'autre propose un jour valable.
   const changeFrequency = (value) => { setFrequency(value); setDay(value === 'weekly' ? '7' : '1'); };
   const saveReminder = () =>
-    ctx.act(() => api('PUT', '/settings', { ...settings, check_frequency: frequency, check_day: Number(day) }));
+    ctx.act(() => api('PUT', '/settings', { ...settings, check_frequency: frequency, check_day: Number(day), remind_days: Number(remind) }));
   const [dialog, setDialog] = useState(null);
   const twoFactor = !!ctx.user.twoFactorEnabled;
 
@@ -43,8 +47,12 @@ export default function Settings({ ctx }) {
       </section>
 
       <section className="card">
-        <h2>Rappel de pointage</h2>
-        <Form onSubmit={saveReminder} submit="Enregistrer le rappel">
+        <h2>Rappels</h2>
+        <Form onSubmit={saveReminder} submit="Enregistrer les rappels">
+          <Field label="Avant une échéance de dette">
+            <Select value={remind} onChange={setRemind} options={[['0', 'Le jour même'], ['1', 'La veille'], ['3', '3 jours avant'], ['7', 'Une semaine avant']]} />
+          </Field>
+          <span className="subtitle">Pointage</span>
           <Segmented label="Rythme" value={frequency} onChange={changeFrequency} options={[['weekly', 'Chaque semaine'], ['monthly', 'Chaque mois'], ['off', 'Aucun']]} />
           {frequency === 'weekly' && (
             <Field label="Quel jour ?"><Select value={day} onChange={setDay} options={WEEKDAYS.map((name, i) => [String(i + 1), name])} /></Field>
@@ -54,6 +62,10 @@ export default function Settings({ ctx }) {
               <Select value={day} onChange={setDay} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} />
             </Field>
           )}
+          {canNotify && permission === 'default' && (
+            <button type="button" className="btn btn-quiet" onClick={() => Notification.requestPermission().then(setPermission)}>Activer les notifications sur cet appareil</button>
+          )}
+          {permission === 'granted' && <p className="hint">Notifications activées : elles arrivent quand l’application est ouverte.</p>}
           <p className="hint">{next ? `Prochain rappel : ${formatDay(next, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. Il s’affiche dans l’application.` : 'Aucun rappel ne sera affiché.'}</p>
         </Form>
       </section>
@@ -65,21 +77,33 @@ export default function Settings({ ctx }) {
           <button className="btn btn-quiet" onClick={() => setDialog('2fa')}>Double authentification : {twoFactor ? 'activée' : 'désactivée'}</button>
           <button className="btn btn-quiet" onClick={() => setDialog('password')}>Changer le mot de passe</button>
           <button className="btn btn-quiet" onClick={() => must(authClient.revokeOtherSessions()).then(() => ctx.notify('Autres appareils déconnectés')).catch(ctx.fail)}>Déconnecter mes autres appareils</button>
-          <button className="btn btn-quiet" onClick={() => authClient.signOut().then(() => ctx.go('/'))}>Se déconnecter</button>
+          <button className="btn btn-quiet-danger" onClick={() => authClient.signOut().then(() => ctx.go('/'))}>Se déconnecter</button>
         </div>
       </section>
 
       <section className="card">
         <h2>Mes données</h2>
         <div className="stack">
-          <button className="btn btn-quiet" onClick={() => download(`gesfi-sauvegarde-${today()}.json`, JSON.stringify(ctx.data, null, 2), 'application/json')}>Télécharger une copie (JSON)</button>
-          <button className="btn btn-quiet-danger" onClick={() => setDialog('wipe')}>Effacer toutes mes données</button>
-          <button className="btn btn-quiet-danger" onClick={() => setDialog('delete')}>Supprimer mon compte</button>
+          <button className="btn btn-quiet" onClick={() => setDialog('report')}>Télécharger un bilan (PDF ou Excel)</button>
+          <button className="btn btn-quiet-danger" onClick={() => setDialog('wipe-alert')}>Effacer toutes mes données</button>
+          <button className="btn btn-quiet-danger" onClick={() => setDialog('delete-alert')}>Supprimer mon compte</button>
         </div>
       </section>
 
       {dialog === '2fa' && <TwoFactor enabled={twoFactor} ctx={ctx} onClose={() => setDialog(null)} />}
       {dialog === 'password' && <Password ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog === 'report' && <ReportSheet ctx={ctx} onClose={() => setDialog(null)} />}
+      {(dialog === 'wipe-alert' || dialog === 'delete-alert') && (
+        <Alert
+          title={dialog === 'wipe-alert' ? 'Effacer toutes vos données ?' : 'Supprimer votre compte ?'}
+          action="Continuer"
+          onClose={() => setDialog((d) => (d?.endsWith('-alert') ? null : d))}
+          onConfirm={() => setDialog(dialog === 'wipe-alert' ? 'wipe' : 'delete')}
+        >
+          <p>{dialog === 'wipe-alert' ? 'Comptes, opérations, dettes, budgets et pointages seront supprimés.' : 'Votre compte et toutes vos données seront supprimés.'}</p>
+          <p>C’est définitif. Téléchargez d’abord un bilan si vous voulez en garder une trace.</p>
+        </Alert>
+      )}
       {dialog === 'wipe' && <Wipe ctx={ctx} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteAccount ctx={ctx} onClose={() => setDialog(null)} />}
     </>

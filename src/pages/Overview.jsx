@@ -1,12 +1,16 @@
-import { ArrowDownLeft, ArrowUpRight, HandCoins, PiggyBank } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Download, HandCoins, PiggyBank } from 'lucide-react';
+import ReportSheet from '../components/ReportSheet.jsx';
 import { addDays, addMonths, balanceAt, convert, format, formatDay, today, weeklyDates, KINDS } from '../lib/money.js';
 import { HBars, MonthBars } from '../components/Bars.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
-import { Empty } from '../components/ui.jsx';
+import { Count, Empty } from '../components/ui.jsx';
+import Art from '../components/Art.jsx';
 import { Chart } from '../components/Chart.jsx';
 import { OperationList } from '../components/lists.jsx';
 
 export default function Overview({ ctx }) {
+  const [report, setReport] = useState(false);
   const { wallets, operations, installments, debts, settings } = ctx.data;
   const rate = settings.xof_per_eur;
   const main = settings.display_currency;
@@ -61,8 +65,9 @@ export default function Overview({ ctx }) {
   return (
     <div className="grid-2">
       <section className="hero wide">
+        <Art page="/" />
         <p>Vous avez aujourd’hui</p>
-        <p className="hero-amount num">{format(total, main)}</p>
+        <p className="hero-amount num"><Count value={total} currency={main} /></p>
         <p className="num">soit {format(convert(total, main, other, rate), other)}</p>
       </section>
 
@@ -76,10 +81,13 @@ export default function Overview({ ctx }) {
           <div className="tile" key={label}>
             <span className={`badge ${tone}`}><Icon size={18} /></span>
             <small>{label}</small>
-            <strong className="num">{format(value, main)}</strong>
+            <strong className="num"><Count value={value} currency={main} /></strong>
           </div>
         ))}
       </div>
+
+      <button className="btn btn-quiet wide" onClick={() => setReport(true)}><Download size={17} />Télécharger un bilan (PDF ou Excel)</button>
+      {report && <ReportSheet ctx={ctx} onClose={() => setReport(false)} />}
 
       <section className="wide">
         <div className="card-head">
