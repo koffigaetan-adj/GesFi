@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { ArrowUpDown, Check, Eye, EyeOff, Plus } from 'lucide-react';
 import { KINDS, balanceAt, convert, effect, format, formatDay, goalPlan, heldBalance, tontineOwed, tontineStatus, weeklyDates } from '../lib/money.js';
 import { Empty, Sheet } from '../components/ui.jsx';
 import { Chart } from '../components/Chart.jsx';
@@ -7,6 +7,15 @@ import { OperationList } from '../components/lists.jsx';
 import Tontine, { TontineMoney } from '../components/Tontine.jsx';
 import { OperationForm, WalletForm } from '../components/forms.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
+import Moves from '../components/Moves.jsx';
+import Blur from '../components/Blur.jsx';
+import { useHidden } from '../lib/hidden.js';
+
+const SECTIONS = [
+  ['Courant et espèces', ['current', 'cash', 'mobile']],
+  ['Épargne', ['savings']],
+  ['Tontines', ['tontine']],
+];
 
 export default function Accounts({ ctx }) {
   const { wallets, operations, checks, settings } = ctx.data;
@@ -15,33 +24,51 @@ export default function Accounts({ ctx }) {
   const [editing, setEditing] = useState(null);
   const [money, setMoney] = useState(null); // cotisation ou réception d’une tontine
   const [showArchived, setShowArchived] = useState(false);
+  const [ranking, setRanking] = useState(false); // flèches pour changer l’ordre
   const selected = wallets.find((w) => w.id === openId);
   const main = settings.display_currency;
   const visible = wallets.filter((w) => showArchived || !w.archived);
-  const roots = visible.filter((w) => !w.parent_id || !visible.some((p) => p.id === w.parent_id));
+  const { isHidden, toggle } = useHidden(ctx.user.id);
+  // Un total qui contient un compte masqué le serait aussi : sinon la somme se déduirait.
+  const sumOf = (list) => (
+    <Blur on={list.some((w) => isHidden(w.id))}>
+      {format(list.filter((w) => !w.archived).reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings), 0), main)}
+    </Blur>
+  );
 
-  const row = (w, child) => {
+  const row = (w, child, group) => {
     const balance = balanceAt(w, operations);
+    const hidden = isHidden(w.id);
+    const parent = wallets.find((p) => p.id === w.parent_id);
     return (
-      <li key={w.id} className={child ? 'child' : ''}>
+      <li key={w.id} className={`account ${child ? 'child' : ''} ${ranking ? 'ranking' : ''}`}>
         <button onClick={() => setOpen(w.id)}>
           <WalletLogo small={child} wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
           <span className="grow">
             <strong>{w.name}{w.archived && ' (archivé)'}</strong>
-            <small>{KINDS[w.kind]}{w.goal ? ` · objectif ${format(w.goal, w.currency)}` : ''}{w.tontine ? ` · ${tontineStatus(w, operations).count} / ${w.tontine.months} cotisations` : ''}</small>
-            {goalPlan(w, balance) && <small>{goalPlan(w, balance).late ? 'Date dépassée' : `${format(goalPlan(w, balance).perMonth, w.currency)} par mois jusqu’au ${formatDay(w.goal_date)}`}</small>}
+            <small>{KINDS[w.kind]}{parent && !child ? ` · dans ${parent.name}` : ''}{w.goal && !hidden ? ` · objectif ${format(w.goal, w.currency)}` : ''}{w.tontine ? ` · ${tontineStatus(w, operations).count} / ${w.tontine.months} cotisations` : ''}</small>
+            {!hidden && goalPlan(w, balance) && <small>{goalPlan(w, balance).late ? 'Date dépassée' : `${format(goalPlan(w, balance).perMonth, w.currency)} par mois jusqu’au ${formatDay(w.goal_date)}`}</small>}
             {w.tontine && <progress max={w.tontine.months} value={tontineStatus(w, operations).count} />}
-            {w.goal > 0 && <progress max={w.goal} value={Math.max(0, balance)} />}
+            {!hidden && w.goal > 0 && <progress max={w.goal} value={Math.max(0, balance)} />}
           </span>
           <span className="amounts">
+            <Blur on={hidden}>
             {w.tontine ? (
               <><span className="num">{format(Math.abs(balance), w.currency)}</span><small>{balance < 0 ? 'à verser' : 'versé'}</small></>
             ) : (
               <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
             )}
             {w.currency !== main && <small className="num">≈ {format(convert(Math.abs(balance), w.currency, main, settings) * (w.tontine ? 1 : Math.sign(balance) || 1), main)}</small>}
+            </Blur>
           </span>
         </button>
+        {ranking ? (
+          <Moves wallet={w} group={group} ctx={ctx} />
+        ) : (
+          <button type="button" className="icon-btn eye" onClick={() => toggle(w.id)} aria-label={`${hidden ? 'Afficher' : 'Masquer'} les sommes de ${w.name}`} title={hidden ? 'Afficher' : 'Masquer'}>
+            {hidden ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        )}
       </li>
     );
   };
@@ -51,6 +78,11 @@ export default function Accounts({ ctx }) {
       <div className="toolbar">
         <button className="btn btn-primary" onClick={() => setForm({})}><Plus size={18} />Ajouter un compte</button>
         <button className="btn btn-quiet" onClick={() => setForm({ kind: 'tontine' })}><Plus size={18} />Ajouter une tontine</button>
+        {wallets.length > 1 && (
+          <button className="btn btn-quiet" aria-pressed={ranking} onClick={() => setRanking(!ranking)}>
+            {ranking ? <><Check size={18} />Terminé</> : <><ArrowUpDown size={18} />Ranger</>}
+          </button>
+        )}
         {wallets.some((w) => w.archived) && (
           <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Voir les archivés</label>
         )}
@@ -66,23 +98,36 @@ export default function Accounts({ ctx }) {
         <p className="hint">Pour modifier ou supprimer un compte : <button type="button" className="link" onClick={() => ctx.go('/reglages')}>Réglages</button></p>
       )}
 
-      <div className="accounts">
-        {roots.map((root) => {
-          const subs = visible.filter((s) => s.parent_id === root.id);
-          const total = [root, ...subs]
-            .filter((w) => !w.archived)
-            .reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings), 0);
-          return (
-            <section className="card" key={root.id}>
-              <ul className="list">{[row(root, false), ...subs.map((s) => row(s, true))]}</ul>
-              {subs.length > 0 && <p className="card-total"><span>Total avec sous-comptes</span><strong className="num">{format(total, main)}</strong></p>}
-            </section>
-          );
-        })}
-      </div>
+      {SECTIONS.map(([title, kinds]) => {
+        const inside = visible.filter((w) => kinds.includes(w.kind));
+        if (!inside.length) return null;
+        // Un sous-compte d'une autre rubrique (une épargne sous un compte courant) a sa propre carte.
+        const heads = inside.filter((w) => !inside.some((p) => p.id === w.parent_id));
+        return (
+          <section className="account-group" key={title}>
+            <div className="group-head">
+              <h2>{title}</h2>
+              <strong className="num">{sumOf(inside)}</strong>
+            </div>
+            <div className="accounts">
+              {heads.map((head) => {
+                const subs = inside.filter((w) => w.parent_id === head.id);
+                const peers = heads.filter((w) => w.parent_id === head.parent_id);
+                return (
+                  <div className="card" key={head.id}>
+                    <ul className="list">{[row(head, false, peers), ...subs.map((w) => row(w, true, subs))]}</ul>
+                    {subs.length > 0 && <p className="card-total"><span>Total avec sous-comptes</span><strong className="num">{sumOf([head, ...subs])}</strong></p>}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
 
       {selected && !form && !editing && !money && (
         <Sheet title={selected.name} onClose={() => setOpen(null)}>
+          <Blur on={isHidden(selected.id)}>
           {!selected.tontine && <p className="big num">{format(balanceAt(selected, operations), selected.currency)}</p>}
           {selected.tontine && (
             <>
@@ -93,6 +138,7 @@ export default function Accounts({ ctx }) {
           {!selected.tontine && selected.currency !== main && (
             <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings), main)}</p>
           )}
+          </Blur>
           {selected.tontine && <Tontine wallet={selected} ctx={ctx} onPay={() => setMoney({ wallet: selected, mode: 'pay' })} onReceive={() => setMoney({ wallet: selected, mode: 'receive' })} />}
           {!selected.tontine && <div className="toolbar">
             <button className="btn btn-primary" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'income' }); }}>Entrée</button>
@@ -100,13 +146,13 @@ export default function Accounts({ ctx }) {
             <button className="btn btn-quiet" onClick={() => { setOpen(null); ctx.addOperation({ wallet_id: selected.id, kind: 'transfer' }); }}>Virement</button>
             {!selected.parent_id && <button className="btn btn-quiet" onClick={() => setForm({ parent: selected })}>+ Sous-compte</button>}
           </div>}
-          {!selected.tontine && <Chart
+          {!selected.tontine && <Blur on={isHidden(selected.id)}><Chart
             currency={selected.currency}
             label={`Évolution du solde de ${selected.name}`}
             points={weeklyDates([selected], operations.filter((o) => effect(o, selected.id))).map((date) => ({ date, value: balanceAt(selected, operations, date) }))}
-          />}
+          /></Blur>}
           {checks.some((c) => c.wallet_id === selected.id) && (
-            <>
+            <Blur on={isHidden(selected.id)}>
               <h3>Pointages</h3>
               <table>
                 <thead><tr><th>Date</th><th>Solde constaté</th><th>Écart</th></tr></thead>
@@ -116,7 +162,7 @@ export default function Accounts({ ctx }) {
                   ))}
                 </tbody>
               </table>
-            </>
+            </Blur>
           )}
           <h3>Opérations</h3>
           <OperationList

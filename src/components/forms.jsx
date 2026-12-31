@@ -422,9 +422,11 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
 
 export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   const owed = (debt?.direction || direction) === 'owed';
+  const lines = debt ? ctx.data.installments.filter((i) => i.debt_id === debt.id) : [];
+  const only = lines.length === 1 && !lines[0].operation_id ? lines[0] : null;
   const [f, set] = useState({
     label: debt?.label || '', creditor: debt?.creditor || '', note: debt?.note || '', currency: debt?.currency || 'EUR',
-    amount: '', mode: 'total', count: '1', first: today(),
+    amount: str(only?.amount), mode: 'total', count: '1', first: only?.due_date || today(),
     age: '', walletId: '', moved: '', date: today(),
   });
   const accounts = ctx.data.wallets.filter((w) => !w.tontine && !w.archived);
@@ -459,7 +461,10 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   const record = () =>
     ctx.act(async () => {
       const base = { label: f.label, creditor: f.creditor, note: f.note };
-      if (debt) return api('PUT', `/debts/${debt.id}`, base);
+      if (debt) {
+        if (only) await api('PUT', `/installments/${only.id}`, { due_date: f.first, amount: need(f.amount) });
+        return api('PUT', `/debts/${debt.id}`, base);
+      }
       if (!plan.length || plan.some((p) => p.amount <= 0)) throw new Error('Montant invalide.');
       const loan = account
         ? { wallet_id: account.id, amount: foreign ? need(f.moved || proposed) : Math.round(total * 100) / 100, date: f.date }
@@ -472,6 +477,12 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
       <Form onSubmit={save} submit="Enregistrer">
         <Field label="Intitulé"><Input value={f.label} onChange={up('label')} required maxLength={120} autoFocus /></Field>
         <Field label={owed ? 'Qui vous doit ? (facultatif)' : 'À qui ? (facultatif)'}><Input value={f.creditor} onChange={up('creditor')} maxLength={60} /></Field>
+        {only && (
+          <div className="row">
+            <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
+            <Field label="Échéance"><Input type="date" value={f.first} onChange={up('first')} required /></Field>
+          </div>
+        )}
         {!debt && (
           <>
             <Segmented label="Saisie du montant" value={f.mode} onChange={up('mode')} options={[['total', 'Montant total'], ['each', 'Par échéance']]} />

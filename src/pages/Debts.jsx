@@ -42,7 +42,7 @@ export default function Debts({ ctx }) {
         <section className="card" key={w.id}>
           <div className="card-head">
             <div><h2>{w.name}</h2><p className="hint">Tontine reçue : reste à verser</p></div>
-            <strong className="num">{format(tontineOwed(w, ctx.data.operations), w.currency)}</strong>
+            <strong className="num due">{format(tontineOwed(w, ctx.data.operations), w.currency)}</strong>
           </div>
           <button type="button" className="btn btn-quiet" onClick={() => ctx.go('/comptes')}>Payer depuis Comptes</button>
         </section>
@@ -51,7 +51,7 @@ export default function Debts({ ctx }) {
         <button className="btn btn-primary" onClick={() => setDialog({ type: 'debt' })}><Plus size={18} />{owed ? 'Ajouter ce qu’on me doit' : 'Ajouter une dette'}</button>
         <Segmented label="Filtre" value={view} onChange={setView} options={[['open', 'En cours'], ['done', 'Soldées']]} />
       </div>
-      <p className="hint">{owed ? 'Reste à recevoir' : 'Reste à payer'} : <strong className="num">{format(remaining, main)}</strong></p>
+      <p className="hint">{owed ? 'Reste à recevoir' : 'Reste à payer'} : <strong className="num due total-due">{format(remaining, main)}</strong></p>
 
       {!shown.length && !tontines.length && (
         <Empty title={view === 'done' ? 'Rien de soldé' : owed ? 'Personne ne vous doit rien' : 'Aucune dette en cours'}>
@@ -62,35 +62,37 @@ export default function Debts({ ctx }) {
       {shown.map(({ debt, list, total, paid }) => (
         <section className="card" key={debt.id}>
           <div className="card-head">
-            <div>
+            <div className="grow">
               <h2>{debt.label}</h2>
               <p className="hint">{[debt.creditor, debt.note].filter(Boolean).join(' · ')}</p>
+              <p className={`debt-amount num ${total - paid > 0.001 ? 'due' : ''}`}>{format(total - paid > 0.001 ? total - paid : total, debt.currency)}</p>
+              {debt.currency !== main && <p className="hint num">≈ {format(convert(total - paid > 0.001 ? total - paid : total, debt.currency, main, settings), main)}</p>}
             </div>
             <button className="icon-btn" aria-label={`Modifier ${debt.label}`} onClick={() => setDialog({ type: 'debt', debt })}><Pencil size={17} /></button>
           </div>
           <progress max={total || 1} value={paid} />
-          <p className="hint num">{format(paid, debt.currency)} réglés sur {format(total, debt.currency)}</p>
+          <p className="hint num">
+            {format(paid, debt.currency)} réglés sur {format(total, debt.currency)}
+          </p>
+          {list.length > 1 && total - paid > 0.001 && <p className="hint">Touchez une échéance pour la modifier.</p>}
           <ul className="list">
             {list.map((i) => {
               const late = !i.operation_id && i.due_date < today();
               return (
                 <li key={i.id} className="inst">
-                  <span className="grow">
-                    <strong className="num">{format(i.amount, debt.currency)}</strong>
+                  <button type="button" className="grow inst-edit" disabled={!!i.operation_id} onClick={() => setDialog({ type: 'inst', debt, installment: i })}>
+                    <strong className={`num ${i.operation_id ? '' : 'due'}`}>{format(i.amount, debt.currency)}</strong>
                     {debt.currency !== main && <small className="num">≈ {format(convert(i.amount, debt.currency, main, settings), main)}</small>}
                     <small className={late ? 'late' : ''}>
                       {i.operation_id ? paidFrom(i) : `${late ? 'En retard · ' : ''}${formatDay(i.due_date)}`}
                     </small>
-                  </span>
+                  </button>
                   {i.operation_id ? (
                     <ConfirmButton className="btn btn-quiet" title="Annuler ce paiement ?" message="L’échéance redeviendra à régler et la somme reviendra sur le compte." action="Annuler le paiement" onConfirm={() => ctx.act(() => api('POST', `/installments/${i.id}/unpay`)).catch(ctx.fail)}>
                       <Undo2 size={16} />Annuler
                     </ConfirmButton>
                   ) : (
-                    <>
-                      <button className="icon-btn" aria-label="Modifier l’échéance" onClick={() => setDialog({ type: 'inst', debt, installment: i })}><Pencil size={16} /></button>
-                      <button className="btn btn-primary" onClick={() => setDialog({ type: 'pay', debt, installment: i })}><Check size={16} />{owed ? 'Reçu' : 'Régler'}</button>
-                    </>
+                    <button className="btn btn-primary" onClick={() => setDialog({ type: 'pay', debt, installment: i })}><Check size={16} />{owed ? 'Reçu' : 'Régler'}</button>
                   )}
                 </li>
               );

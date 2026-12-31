@@ -48,7 +48,7 @@ export default function Planned({ ctx }) {
         <section className="card forecast month-total">
           <h2>Dépenses d’office chaque mois</h2>
           <p className="big num">{format(plan.expenses, main)}</p>
-          {plan.categories.length > 0 && <HBars rows={plan.categories} currency={main} />}
+          {plan.categories.length > 1 && <HBars rows={plan.categories} currency={main} />}
           {recurring.some((r) => r.freq === 'week' || r.freq === 'year') && (
             <p className="hint">Les montants annuels comptent ici pour un douzième, ceux de chaque semaine pour un mois moyen.</p>
           )}
@@ -66,19 +66,21 @@ export default function Planned({ ctx }) {
       )}
       <div className="card-head">
         <h2>Ce qui revient</h2>
-        <button className="btn btn-primary" onClick={() => setDialog({ type: 'recurring' })}><Plus size={18} />Ajouter</button>
+        <div className="head-actions">
+          {waiting.length > 1 && (
+            <ConfirmButton
+              className="btn btn-quiet"
+              title={`Valider ${waiting.length} opérations ?`}
+              message={`${waiting.map((r) => r.label || r.category || 'Virement').join(', ')}. Elles seront ajoutées à vos comptes.`}
+              action="Tout valider"
+              onConfirm={confirmAll}
+            >
+              <Check size={16} />Tout valider ({waiting.length})
+            </ConfirmButton>
+          )}
+          <button className="btn btn-primary" onClick={() => setDialog({ type: 'recurring' })}><Plus size={18} />Ajouter</button>
+        </div>
       </div>
-      {waiting.length > 1 && (
-        <ConfirmButton
-          className="btn btn-quiet wide-action"
-          title={`Valider ${waiting.length} opérations ?`}
-          message={`${waiting.map((r) => r.label || r.category || 'Virement').join(', ')}. Elles seront ajoutées à vos comptes.`}
-          action="Tout valider"
-          onConfirm={confirmAll}
-        >
-          <Check size={16} />Tout valider ({waiting.length})
-        </ConfirmButton>
-      )}
       {!recurring.length ? (
         <Empty title="Rien de répété pour l’instant">Salaire, loyer, abonnements, mise de côté : définissez-les une fois, validez-les d’un clic chaque mois.</Empty>
       ) : (
@@ -88,17 +90,15 @@ export default function Planned({ ctx }) {
               const done = plannedDone(r);
               const late = r.next_due < today();
               return (
-                <li key={r.id} className="inst">
+                <li key={r.id} className="planned">
                   <span className="grow">
                     <strong>{r.label || (r.kind === 'transfer' ? 'Virement' : r.category)}</strong>
-                    <small>
-                      <span className={`num ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.origin_amount ?? r.amount, r.origin_currency ?? byId[r.wallet_id]?.currency)}</span>
-                      {' · '}{byId[r.wallet_id]?.name}{' · '}{RHYTHM[r.freq || 'month']}
-                    </small>
+                    <small>{byId[r.wallet_id]?.name} · {RHYTHM[r.freq || 'month']}</small>
                     <small className={late ? 'late' : ''}>{done ? 'Prochain : ' : late ? 'En retard · prévu le ' : 'Prévu le '}{formatDay(r.next_due, { day: 'numeric', month: 'long', ...(r.freq === 'year' ? { year: 'numeric' } : {}) })}</small>
                   </span>
+                  <strong className={`num amount ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.origin_amount ?? r.amount, r.origin_currency ?? byId[r.wallet_id]?.currency)}</strong>
                   <button className="icon-btn" aria-label="Modifier" onClick={() => setDialog({ type: 'recurring', item: r })}><Pencil size={16} /></button>
-                  {!done && <button className="btn btn-primary" onClick={() => confirm(r)}><Check size={16} />Valider</button>}
+                  {!done && <button className="btn btn-quiet" onClick={() => confirm(r)}><Check size={16} />Valider</button>}
                 </li>
               );
             })}

@@ -4,6 +4,8 @@ import ReportSheet from '../components/ReportSheet.jsx';
 import { addDays, addMonths, balanceAt, convert, format, formatDay, today, weeklyDates, monthForecast, heldBalance, tontineOwed, KINDS } from '../lib/money.js';
 import { HBars, MonthBars } from '../components/Bars.jsx';
 import WalletLogo from '../components/WalletLogo.jsx';
+import Blur from '../components/Blur.jsx';
+import { useHidden } from '../lib/hidden.js';
 import { Count, Empty } from '../components/ui.jsx';
 import Art from '../components/Art.jsx';
 import { Chart } from '../components/Chart.jsx';
@@ -12,6 +14,7 @@ import { OperationList } from '../components/lists.jsx';
 export default function Overview({ ctx }) {
   const [report, setReport] = useState(false);
   const { wallets, operations, installments, debts, settings } = ctx.data;
+  const { isHidden } = useHidden(ctx.user.id);
   const main = settings.display_currency;
   const other = main === 'EUR' ? 'XOF' : 'EUR';
   const active = wallets.filter((w) => !w.archived);
@@ -116,7 +119,7 @@ export default function Overview({ ctx }) {
             <button key={w.id} className="mini" onClick={() => ctx.go('/comptes')}>
               <WalletLogo wallet={w.bank ? w : { ...w, bank: wallets.find((p) => p.id === w.parent_id)?.bank }} />
               <small>{w.name}</small>
-              <strong className="num">{format(balanceAt(w, operations), w.currency)}</strong>
+              <strong className="num"><Blur on={isHidden(w.id)}>{format(balanceAt(w, operations), w.currency)}</Blur></strong>
             </button>
           ))}
         </div>

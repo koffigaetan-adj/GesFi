@@ -592,3 +592,53 @@ textarea { resize: vertical; }
 /* Total mensuel de la page Prévu */
 .month-total { margin-bottom: 20px; }
 .month-total .pairs { margin-top: 14px; }
+
+/* Ce qui reste à régler */
+:root { --due: #b45309; }
+:root[data-theme='dark'] { --due: #ffb454; }
+.due, .list .num.due { color: var(--due); font-weight: 800; }
+.total-due { font-size: 1.15rem; }
+.list li.inst .num.due { font-size: 1.05rem; }
+
+/* Prévu : montants alignés à droite */
+.head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.list li.planned { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px 104px; align-items: center; column-gap: 10px; padding: 10px 0; }
+.list li.planned > .grow { grid-column: 1; }
+.list li.planned > .amount { grid-column: 2; font-size: 1.05rem; text-align: right; }
+.list li.planned > .icon-btn { grid-column: 3; }
+.list li.planned > .btn { grid-column: 4; width: 104px; min-height: 40px; padding: 0 8px; }
+@media (max-width: 520px) {
+  .card-head:has(.head-actions) { flex-wrap: wrap; }
+  .head-actions { width: 100%; justify-content: stretch; }
+  .head-actions .btn { flex: 1 1 auto; padding: 0 10px; white-space: nowrap; }
+  .list li.planned { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .list li.planned > .grow { grid-column: 1; grid-row: 1; }
+  .list li.planned > .amount { grid-column: 2; grid-row: 1; align-self: start; }
+  .list li.planned > .icon-btn { grid-column: 1; grid-row: 2; justify-self: end; }
+  .list li.planned > .btn { grid-column: 2; grid-row: 2; justify-self: end; }
+}
+
+/* Comptes : mode rangement */
+.list li.ranking { display: flex; align-items: center; gap: 8px; }
+.list li.ranking:not(.inst) > button { flex: 1; min-width: 0; width: auto; }
+.moves { display: flex; flex-direction: column; flex: none; gap: 2px; }
+.list li.ranking .moves button { display: grid; place-items: center; width: 38px; height: 30px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.list li.ranking .moves button:disabled { opacity: .25; cursor: default; }
+
+/* Comptes : rubriques et sommes masquées */
+.account-group { margin-bottom: 18px; }
+.group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.group-head strong { font-weight: 800; }
+.list li.account { display: flex; align-items: center; gap: 4px; }
+.list li.account:not(.inst) > button:first-child { flex: 1; min-width: 0; width: auto; }
+.list li.account:not(.inst) > button.eye { flex: none; width: 36px; justify-content: center; padding: 0; gap: 0; color: var(--muted); }
+
+/* Dettes : le montant en grand, une échéance se touche pour la modifier */
+.debt-amount { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; margin-top: 6px; }
+.inst-edit { padding: 0; text-align: left; align-items: flex-start; }
+.inst-edit:disabled { cursor: default; color: inherit; }
+
+/* Sommes floutées */
+.blurred { display: contents; }
+.blurred > [aria-hidden] { display: block; filter: blur(7px); user-select: none; pointer-events: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
