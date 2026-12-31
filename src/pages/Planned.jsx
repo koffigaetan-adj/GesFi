@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Check, Pencil, Plus } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today, convert, CURRENCIES } from '../lib/money.js';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today, convert, CURRENCIES, monthlyPlan } from '../lib/money.js';
 import { Amount, ConfirmButton, Empty, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
 import { walletOptions } from '../components/forms.jsx';
+import { HBars } from '../components/Bars.jsx';
 
 const str = (n) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
 const need = (text) => {
@@ -18,6 +19,8 @@ export default function Planned({ ctx }) {
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
   const budgets = budgetStatus(ctx.data);
   const month = today().slice(0, 7);
+  const plan = monthlyPlan(ctx.data);
+  const main = settings.display_currency;
 
   const confirm = (r, skip) =>
     ctx
@@ -26,6 +29,23 @@ export default function Planned({ ctx }) {
 
   return (
     <>
+      {recurring.length > 0 && (
+        <section className="card forecast month-total">
+          <h2>Dépenses d’office chaque mois</h2>
+          <p className="big num">{format(plan.expenses, main)}</p>
+          {plan.categories.length > 0 && <HBars rows={plan.categories} currency={main} />}
+          <dl className="pairs">
+            {[
+              ['Encore à valider ce mois-ci', plan.pending, true],
+              ['Entrées prévues', plan.income, plan.income > 0],
+              ['Mis de côté', plan.saved, plan.saved > 0],
+              ['Reste après tout cela', plan.left, plan.income > 0],
+            ].filter(([, , shown]) => shown).map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd className={`num ${value < 0 ? 'neg' : ''}`}>{format(value, main)}</dd></div>
+            ))}
+          </dl>
+        </section>
+      )}
       <div className="card-head">
         <h2>Chaque mois</h2>
         <button className="btn btn-primary" onClick={() => setDialog({ type: 'recurring' })}><Plus size={18} />Ajouter</button>

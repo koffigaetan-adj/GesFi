@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Menu, Plus, Repeat, Settings as Gear, Wallet } from 'lucide-react';
+import { ArrowLeftRight, CalendarCheck, HandCoins, LayoutDashboard, LogOut, Menu, NotebookPen, Plus, Repeat, Settings as Gear, Wallet } from 'lucide-react';
 import { authClient } from './lib/auth.js';
 import { api } from './lib/api.js';
 import { addDays, budgetStatus, checkDue, checkSchedule, format, formatDay, today, tontineStatus, urgentInstallments } from './lib/money.js';
@@ -10,6 +10,7 @@ import Accounts from './pages/Accounts.jsx';
 import Operations from './pages/Operations.jsx';
 import Debts from './pages/Debts.jsx';
 import Review from './pages/Review.jsx';
+import Notes from './pages/Notes.jsx';
 import Settings from './pages/Settings.jsx';
 import { OperationForm } from './components/forms.jsx';
 import Logo from './components/Logo.jsx';
@@ -26,6 +27,7 @@ const TAGLINES = {
   '/prevu': 'Ce qui revient chaque mois et vos budgets.',
   '/dettes': 'Chaque échéance, jusqu’à la dernière.',
   '/pointage': 'Comparez avec vos soldes réels.',
+  '/notes': 'Ce que vous voulez garder sous la main.',
   '/reglages': 'Votre application, à votre goût.',
 };
 
@@ -36,6 +38,7 @@ const PAGES = [
   ['/prevu', 'Prévu', Repeat, Planned],
   ['/dettes', 'Dettes', HandCoins, Debts],
   ['/pointage', 'Pointage', CalendarCheck, Review],
+  ['/notes', 'Notes', NotebookPen, Notes],
   ['/reglages', 'Réglages', Gear, Settings],
 ];
 
@@ -171,7 +174,7 @@ function Shell({ user, path, go }) {
       <nav className="side" aria-label="Navigation">
         <Logo />
         <button className="side-add" onClick={() => ctx.addOperation()}><Plus size={18} />Nouvelle opération</button>
-        {[['Mon argent', PAGES.slice(0, 3)], ['À suivre', PAGES.slice(3, 6)], ['Préférences', PAGES.slice(6)]].map(([group, pages]) => (
+        {[['Mon argent', PAGES.slice(0, 3)], ['À suivre', PAGES.slice(3, 7)], ['Préférences', PAGES.slice(7)]].map(([group, pages]) => (
           <div className="side-group" key={group}>
             <p>{group}</p>
             {pages.map(([p, label, Icon]) => (
@@ -246,7 +249,7 @@ function Shell({ user, path, go }) {
             ))}
           </button>
         )}
-        {['/', '/comptes', '/dettes', '/operations'].includes(route) && (
+        {['/', '/comptes', '/dettes', '/operations', '/prevu'].includes(route) && (
           <div className="currency">
             <span>Voir en</span>
             <Segmented label="Devise d’affichage" value={data.settings.display_currency} onChange={showIn} options={[['EUR', 'Euro'], ['XOF', 'FCFA'], ['USD', 'Dollar']]} />

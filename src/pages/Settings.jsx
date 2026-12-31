@@ -121,7 +121,7 @@ export default function Settings({ ctx }) {
           onClose={() => setDialog((d) => (d?.endsWith('-alert') ? null : d))}
           onConfirm={() => setDialog(dialog === 'wipe-alert' ? 'wipe' : 'delete')}
         >
-          <p>{dialog === 'wipe-alert' ? 'Comptes, opérations, dettes, budgets et pointages seront supprimés.' : 'Votre compte et toutes vos données seront supprimés.'}</p>
+          <p>{dialog === 'wipe-alert' ? 'Comptes, opérations, dettes, budgets, pointages et notes seront supprimés.' : 'Votre compte et toutes vos données seront supprimés.'}</p>
           <p>C’est définitif. Faites d’abord une sauvegarde si vous voulez pouvoir revenir en arrière.</p>
         </Alert>
       )}

@@ -200,3 +200,14 @@ alter table operation add column if not exists origin_amount numeric(16,2) check
 alter table operation add column if not exists origin_currency text check (origin_currency in ('EUR','XOF','USD'));
 alter table recurring add column if not exists origin_amount numeric(16,2) check (origin_amount > 0);
 alter table recurring add column if not exists origin_currency text check (origin_currency in ('EUR','XOF','USD'));
+
+-- Notes libres.
+create table if not exists note (
+  id uuid primary key default gen_random_uuid(),
+  user_id text not null references "user"(id) on delete cascade,
+  title text not null default '',
+  body text not null default '',
+  pinned boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+create index if not exists note_user_idx on note (user_id);

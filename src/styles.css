@@ -577,3 +577,18 @@ input[type='date']::-webkit-date-and-time-value { margin: 0; text-align: left; m
 @media (max-width: 360px) {
   .segmented button { padding: 0 5px; font-size: .8rem; }
 }
+
+/* Notes */
+.notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.notes li { display: flex; min-width: 0; }
+.notes .note { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; margin: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.notes .note:hover { border-color: var(--accent); }
+.notes .note strong { display: flex; align-items: center; gap: 6px; }
+.notes .note strong svg { flex: none; }
+.notes .note span { white-space: pre-wrap; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.notes .note small { margin-top: auto; color: var(--muted); }
+textarea { resize: vertical; }
+
+/* Total mensuel de la page Prévu */
+.month-total { margin-bottom: 20px; }
+.month-total .pairs { margin-top: 14px; }

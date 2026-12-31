@@ -83,6 +83,16 @@ const SCENES = {
       </g>
     </>
   ),
+  // Notes : les lignes s'écrivent sur la page.
+  '/notes': (
+    <>
+      <rect className="s" x="30" y="10" width="54" height="62" rx="9" />
+      <path className="s write" pathLength="1" d="M42 27h30" />
+      <path className="s write d1" pathLength="1" d="M42 41h30" />
+      <path className="s write d2" pathLength="1" d="M42 55h18" />
+      {coin(92, 58, 'drop', 9)}
+    </>
+  ),
   // Réglages : les engrenages tournent.
   '/reglages': (
     <>

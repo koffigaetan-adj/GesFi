@@ -199,6 +199,28 @@ export function goalPlan(wallet, balance, now = today()) {
   return { perMonth: Math.ceil((wallet.goal - balance) / months), months, late: wallet.goal_date < now };
 }
 
+/** Ce qui revient chaque mois, dans la devise d'affichage : sorties (détaillées), entrées, mises de côté. */
+export function monthlyPlan({ recurring, wallets, settings }, month = today().slice(0, 7)) {
+  const main = settings.display_currency;
+  const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
+  const plan = { expenses: 0, income: 0, saved: 0, pending: 0 };
+  const byCategory = {};
+  for (const r of recurring) {
+    const from = byId[r.wallet_id];
+    const value = convert(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency, main, settings);
+    if (r.kind === 'income') plan.income += value;
+    else if (r.kind === 'expense') {
+      plan.expenses += value;
+      byCategory[r.category] = (byCategory[r.category] || 0) + value;
+      // Pas encore validé pour ce mois-ci (ou en retard).
+      if (r.next_due.slice(0, 7) <= month) plan.pending += value;
+    } else if (byId[r.to_wallet_id]?.kind === 'savings' && from.kind !== 'savings') plan.saved += value;
+  }
+  plan.left = plan.income - plan.expenses - plan.saved;
+  plan.categories = Object.entries(byCategory).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  return plan;
+}
+
 /** Argent disponible attendu à la fin du mois : soldes courants, plus ce qui est prévu, moins ce qui est dû. */
 export function monthForecast(data, now = today()) {
   const { wallets, operations, debts, installments, recurring, settings } = data;

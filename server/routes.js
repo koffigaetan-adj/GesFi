@@ -121,9 +121,12 @@ data.get('/data', async (c) => {
       'select xof_per_eur, usd_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders from user_settings where user_id = $1',
     ].map((sql) => query(sql, [uid])),
   );
+  // Même précaution pour les notes : sans leur table (42P01), le reste s'affiche.
+  const notes = await query('select id, title, body, pinned, updated_at from note where user_id = $1 order by pinned desc, updated_at desc', [uid])
+    .catch((err) => { if (err.code === '42P01') return []; throw err; });
   // Tri ici plutôt qu'en SQL : une base pas encore mise à jour continue de s'afficher.
   wallets.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  return c.json({ wallets, operations, debts, installments, checks, recurring, budgets, settings: settings[0] || SETTINGS_DEFAULT });
+  return c.json({ wallets, operations, debts, installments, checks, recurring, budgets, notes, settings: settings[0] || SETTINGS_DEFAULT });
 });
 
 // ───────── Comptes et sous-comptes ─────────
@@ -657,6 +660,30 @@ data.post('/installments/:id/unpay', async (c) => {
   return c.json({ ok: true });
 });
 
+// ───────── Notes ─────────
+const noteSchema = z
+  .object({ title: text(), body: text(10000), pinned: z.boolean().default(false) })
+  .refine((n) => n.title || n.body);
+
+data.post('/notes', async (c) => {
+  const n = await body(c, noteSchema);
+  await query('insert into note (user_id, title, body, pinned) values ($1,$2,$3,$4)', [c.get('uid'), n.title, n.body, n.pinned]);
+  return c.json({ ok: true }, 201);
+});
+
+data.put('/notes/:id', async (c) => {
+  const n = await body(c, noteSchema);
+  found(await query('update note set title=$3, body=$4, pinned=$5, updated_at=now() where id=$1 and user_id=$2 returning id', [
+    paramId(c), c.get('uid'), n.title, n.body, n.pinned,
+  ]));
+  return c.json({ ok: true });
+});
+
+data.delete('/notes/:id', async (c) => {
+  found(await query('delete from note where id=$1 and user_id=$2 returning id', [paramId(c), c.get('uid')]));
+  return c.json({ ok: true });
+});
+
 // ───────── Pointage hebdomadaire ─────────
 data.post('/checks', async (c) => {
   const uid = c.get('uid');
@@ -716,6 +743,7 @@ data.post('/wipe', async (c) => {
     await q('delete from balance_check where user_id=$1', [uid]);
     await q('delete from recurring where user_id=$1', [uid]);
     await q('delete from budget where user_id=$1', [uid]);
+    await q('delete from note where user_id=$1', [uid]);
     await q('delete from operation where user_id=$1', [uid]);
     await q('delete from wallet where user_id=$1 and parent_id is not null', [uid]);
     await q('delete from wallet where user_id=$1', [uid]);
@@ -736,6 +764,8 @@ const backupSchema = z.object({
     checks: list({ wallet_id: id, checked_on: day, balance: money, gap: money, operation_id: id.nullable(), created_at: stamp }),
     recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day, origin_amount: positive.nullable().default(null), origin_currency: currency.nullable().default(null) }),
     budgets: list({ category, amount: positive, currency }),
+    // Absent des sauvegardes d'avant les notes : on garde alors les notes en place.
+    notes: z.array(z.object({ title: text(), body: text(10000), pinned: z.boolean(), updated_at: stamp })).max(20000).optional(),
   }),
 });
 
@@ -762,7 +792,7 @@ data.post('/restore', async (c) => {
   const own = (row, extra) => ({ ...row, ...extra, user_id: uid });
 
   await transaction(async (q) => {
-    for (const table of ['debt', 'balance_check', 'recurring', 'budget', 'operation']) await q(`delete from ${table} where user_id=$1`, [uid]);
+    for (const table of ['debt', 'balance_check', 'recurring', 'budget', 'operation', ...(d.notes ? ['note'] : [])]) await q(`delete from ${table} where user_id=$1`, [uid]);
     await q('delete from wallet where user_id=$1 and parent_id is not null', [uid]);
     await q('delete from wallet where user_id=$1', [uid]);
 
@@ -781,6 +811,7 @@ data.post('/restore', async (c) => {
     await insertRows(q, 'recurring', { user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', day_of_month: 'smallint', next_due: 'date', origin_amount: 'numeric', origin_currency: 'text' },
       d.recurring.map((x) => own(x, { wallet_id: ref(x.wallet_id), to_wallet_id: ref(x.to_wallet_id) })));
     await insertRows(q, 'budget', { user_id: 'text', category: 'text', amount: 'numeric', currency: 'text' }, d.budgets.map((b) => own(b)));
+    await insertRows(q, 'note', { user_id: 'text', title: 'text', body: 'text', pinned: 'boolean', updated_at: 'timestamptz' }, (d.notes || []).map((n) => own(n)));
   });
   return c.json({ ok: true });
 });
