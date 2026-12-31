@@ -182,3 +182,6 @@ alter table debt add column if not exists operation_id uuid references operation
 
 -- Frais d'un virement : supprimés avec lui.
 alter table operation add column if not exists parent_id uuid references operation(id) on delete cascade;
+
+-- Ordre d'affichage des comptes, choisi dans les Réglages. Les nouveaux comptes se placent à la fin.
+alter table wallet add column if not exists position integer not null default 1000000;

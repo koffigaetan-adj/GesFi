@@ -7,6 +7,7 @@ import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount } from '../li
 import ReportSheet from '../components/ReportSheet.jsx';
 import ManageWallets from '../components/ManageWallets.jsx';
 import ProfileSettings from '../components/ProfileSettings.jsx';
+import DayPicker from '../components/DayPicker.jsx';
 import AppSettings from '../components/AppSettings.jsx';
 import RestoreSheet, { saveBackup } from '../components/RestoreSheet.jsx';
 import { Alert, Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordField } from '../components/ui.jsx';
@@ -61,13 +62,12 @@ export default function Settings({ ctx }) {
           </Field>
           <span className="subtitle">Pointage</span>
           <Segmented label="Rythme" value={frequency} onChange={changeFrequency} options={[['weekly', 'Chaque semaine'], ['monthly', 'Chaque mois'], ['off', 'Aucun']]} />
-          {frequency === 'weekly' && (
-            <Field label="Quel jour ?"><Select value={day} onChange={setDay} options={WEEKDAYS.map((name, i) => [String(i + 1), name])} /></Field>
-          )}
-          {frequency === 'monthly' && (
-            <Field label="Quel jour du mois ?" hint="Dans un mois plus court, ce sera le dernier jour.">
-              <Select value={day} onChange={setDay} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} />
-            </Field>
+          {frequency !== 'off' && (
+            <div className="field">
+              <span>{frequency === 'weekly' ? `Quel jour ? Chaque ${WEEKDAYS[Number(day) - 1].toLowerCase()}` : `Quel jour du mois ? Le ${day === '1' ? '1er' : day}`}</span>
+              <DayPicker frequency={frequency} value={Number(day)} onChange={(d) => setDay(String(d))} />
+              {frequency === 'monthly' && <small>Dans un mois plus court, ce sera le dernier jour.</small>}
+            </div>
           )}
           <label className="check">
             <input type="checkbox" checked={byEmail} onChange={(e) => setByEmail(e.target.checked)} />

@@ -120,6 +120,8 @@ data.get('/data', async (c) => {
       'select xof_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders from user_settings where user_id = $1',
     ].map((sql) => query(sql, [uid])),
   );
+  // Tri ici plutôt qu'en SQL : une base pas encore mise à jour continue de s'afficher.
+  wallets.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   return c.json({ wallets, operations, debts, installments, checks, recurring, budgets, settings: settings[0] || SETTINGS_DEFAULT });
 });
 
@@ -196,6 +198,17 @@ data.post('/wallets', async (c) => {
     await depositShare(q, uid, created.id, w);
   });
   return c.json({ ok: true }, 201);
+});
+
+data.put('/wallets/order', async (c) => {
+  const uid = c.get('uid');
+  const { ids } = await body(c, z.object({ ids: z.array(id).min(1).max(500) }));
+  await query(
+    `update wallet w set position = x.rank from unnest($2::uuid[]) with ordinality as x(id, rank)
+     where w.id = x.id and w.user_id = $1`,
+    [uid, ids],
+  );
+  return c.json({ ok: true });
 });
 
 // La devise ne change que sur un compte sans historique : sinon les montants saisis perdraient leur sens.
@@ -701,7 +714,7 @@ const list = (shape) => z.array(z.object(shape)).max(20000).default([]);
 const backupSchema = z.object({
   app: z.literal('gesfi'),
   data: z.object({
-    wallets: list({ id, parent_id: id.nullable(), ...walletFields, currency, archived: z.boolean(), created_at: stamp }),
+    wallets: list({ id, parent_id: id.nullable(), ...walletFields, currency, archived: z.boolean(), created_at: stamp, position: z.number().int().min(0).max(1000000).default(1000000) }),
     operations: list({ id, kind: z.enum(['income', 'expense', 'transfer', 'adjustment']), wallet_id: id, to_wallet_id: id.nullable(), amount: money, to_amount: money.nullable(), category: text(40), label: text(), occurred_on: day, created_at: stamp, parent_id: id.nullable().default(null) }),
     debts: list({ id, label: text().min(1), creditor: text(60), note: text(500), currency, direction: z.enum(['owe', 'owed']).default('owe'), created_at: stamp, operation_id: id.nullable().default(null) }),
     installments: list({ debt_id: id, due_date: day, amount: positive, operation_id: id.nullable() }),
@@ -739,7 +752,7 @@ data.post('/restore', async (c) => {
     await q('delete from wallet where user_id=$1', [uid]);
 
     const wallets = d.wallets.map((w) => own(w, { id: ref(w.id), parent_id: ref(w.parent_id) }));
-    const walletColumns = { id: 'uuid', user_id: 'text', parent_id: 'uuid', name: 'text', bank: 'text', currency: 'text', kind: 'text', initial_balance: 'numeric', goal: 'numeric', goal_date: 'date', tontine: 'jsonb', archived: 'boolean', created_at: 'timestamptz' };
+    const walletColumns = { id: 'uuid', user_id: 'text', parent_id: 'uuid', name: 'text', bank: 'text', currency: 'text', kind: 'text', initial_balance: 'numeric', goal: 'numeric', goal_date: 'date', tontine: 'jsonb', archived: 'boolean', created_at: 'timestamptz', position: 'integer' };
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => !w.parent_id));
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => w.parent_id));
     await insertRows(q, 'operation', { id: 'uuid', user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', occurred_on: 'date', created_at: 'timestamptz', parent_id: 'uuid' },

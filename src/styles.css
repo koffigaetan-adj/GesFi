@@ -198,9 +198,10 @@ body:has(dialog[open]) { overflow: hidden; }
 .bank-field { display: flex; gap: 12px; align-items: flex-end; }
 .bank-field .wlogo { margin-bottom: 2px; }
 .bank-field .field { flex: 1; }
-.accounts { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-@media (min-width: 700px) { .accounts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.accounts .card { margin: 0; padding: 6px 16px; }
+/* Colonnes : chaque carte se place juste sous la précédente, sans trou quand les hauteurs diffèrent. */
+.accounts { column-gap: 14px; }
+@media (min-width: 700px) { .accounts { columns: 2; } }
+.accounts .card { margin: 0 0 14px; padding: 6px 16px; break-inside: avoid; }
 .card-total { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 10px 0 6px; color: var(--muted); font-size: .86rem; }
 .card-total strong { color: var(--ink); }
 
@@ -528,3 +529,26 @@ input[type='file']:not(.sr-only) { max-width: 100%; }
 .month-grid button { min-height: 40px; background: var(--soft); color: inherit; font: inherit; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .month-grid button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 800; }
 .month-grid button:disabled { opacity: .35; cursor: default; }
+
+/* Calendrier des jours de rappel */
+.day-picker { max-width: 340px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.day-picker .month-year strong::first-letter { text-transform: uppercase; }
+.day-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.day-grid span { font-size: .76rem; color: var(--muted); padding: 2px 0; }
+.day-grid button { aspect-ratio: 1; min-width: 0; padding: 0; background: none; color: inherit; font: inherit; font-size: .9rem; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.day-grid button:hover { background: var(--soft); }
+.day-grid button[data-today='true'] { border-color: var(--accent); }
+.day-grid button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); font-weight: 800; }
+
+/* Flèches de rangement des comptes */
+.moves { display: flex; flex-direction: column; flex: none; }
+.list li.manage .moves button { display: grid; place-items: center; width: 34px; height: 24px; padding: 0; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.list li.manage .moves button:hover:not(:disabled) { color: var(--ink); background: var(--soft); border-radius: 6px; }
+.list li.manage .moves button:disabled { opacity: .25; cursor: default; }
+/* Sur téléphone, les boutons passent sous le nom pour le laisser entier. */
+@media (max-width: 520px) {
+  .list li.manage { flex-wrap: wrap; row-gap: 4px; }
+  .list li.manage .grow { flex: 1 1 calc(100% - 64px); }
+  .list li.manage .moves { flex-direction: row; gap: 6px; margin-left: auto; }
+  .list li.manage .moves button { width: 40px; height: 38px; }
+}
