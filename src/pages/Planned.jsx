@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Pencil, Plus } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today, convert, CURRENCIES, monthlyPlan } from '../lib/money.js';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today, convert, CURRENCIES, monthlyPlan, plannedDone, equivalent, sureAmount, addDays, WEEKDAYS } from '../lib/money.js';
 import { Amount, ConfirmButton, Empty, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
 import { walletOptions } from '../components/forms.jsx';
 import { HBars } from '../components/Bars.jsx';
@@ -13,19 +13,34 @@ const need = (text) => {
   return n;
 };
 
+const RHYTHM = { week: 'chaque semaine', month: 'chaque mois', year: 'chaque année' };
+const weekdayOf = (iso) => new Date(`${iso}T12:00:00`).getDay() || 7;
+/** Prochaine date (aujourd'hui compris) tombant ce jour de la semaine (1 = lundi). */
+const nextWeekly = (weekday) => addDays(today(), (weekday - weekdayOf(today()) + 7) % 7);
+
 export default function Planned({ ctx }) {
   const { recurring, wallets, settings } = ctx.data;
   const [dialog, setDialog] = useState(null);
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
   const budgets = budgetStatus(ctx.data);
-  const month = today().slice(0, 7);
   const plan = monthlyPlan(ctx.data);
   const main = settings.display_currency;
 
-  const confirm = (r, skip) =>
+  const validate = (r) =>
+    api('POST', `/recurring/${r.id}/confirm`, { due: r.next_due, skip: false, paid_on: r.next_due < today() ? r.next_due : today() });
+  const confirm = (r) => ctx.act(() => validate(r)).catch(ctx.fail);
+  const waiting = recurring.filter((r) => !plannedDone(r));
+  // Une par une : si l'une est refusée, les précédentes restent validées et l'écran se remet à jour.
+  const confirmAll = () =>
     ctx
-      .act(() => api('POST', `/recurring/${r.id}/confirm`, { due: r.next_due, skip, paid_on: r.next_due < today() ? r.next_due : today() }))
-      .catch(ctx.fail);
+      .act(async () => {
+        for (const r of waiting) await validate(r);
+        return `${waiting.length} opérations validées`;
+      })
+      .catch((err) => {
+        ctx.fail(err);
+        ctx.reload();
+      });
 
   return (
     <>
@@ -34,6 +49,9 @@ export default function Planned({ ctx }) {
           <h2>Dépenses d’office chaque mois</h2>
           <p className="big num">{format(plan.expenses, main)}</p>
           {plan.categories.length > 0 && <HBars rows={plan.categories} currency={main} />}
+          {recurring.some((r) => r.freq === 'week' || r.freq === 'year') && (
+            <p className="hint">Les montants annuels comptent ici pour un douzième, ceux de chaque semaine pour un mois moyen.</p>
+          )}
           <dl className="pairs">
             {[
               ['Encore à valider ce mois-ci', plan.pending, true],
@@ -47,16 +65,27 @@ export default function Planned({ ctx }) {
         </section>
       )}
       <div className="card-head">
-        <h2>Chaque mois</h2>
+        <h2>Ce qui revient</h2>
         <button className="btn btn-primary" onClick={() => setDialog({ type: 'recurring' })}><Plus size={18} />Ajouter</button>
       </div>
+      {waiting.length > 1 && (
+        <ConfirmButton
+          className="btn btn-quiet wide-action"
+          title={`Valider ${waiting.length} opérations ?`}
+          message={`${waiting.map((r) => r.label || r.category || 'Virement').join(', ')}. Elles seront ajoutées à vos comptes.`}
+          action="Tout valider"
+          onConfirm={confirmAll}
+        >
+          <Check size={16} />Tout valider ({waiting.length})
+        </ConfirmButton>
+      )}
       {!recurring.length ? (
         <Empty title="Rien de répété pour l’instant">Salaire, loyer, abonnements, mise de côté : définissez-les une fois, validez-les d’un clic chaque mois.</Empty>
       ) : (
         <section className="card">
           <ul className="list">
             {recurring.map((r) => {
-              const done = r.next_due.slice(0, 7) > month;
+              const done = plannedDone(r);
               const late = r.next_due < today();
               return (
                 <li key={r.id} className="inst">
@@ -64,12 +93,12 @@ export default function Planned({ ctx }) {
                     <strong>{r.label || (r.kind === 'transfer' ? 'Virement' : r.category)}</strong>
                     <small>
                       <span className={`num ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.origin_amount ?? r.amount, r.origin_currency ?? byId[r.wallet_id]?.currency)}</span>
-                      {' · '}{byId[r.wallet_id]?.name}
+                      {' · '}{byId[r.wallet_id]?.name}{' · '}{RHYTHM[r.freq || 'month']}
                     </small>
-                    <small className={late ? 'late' : ''}>{done ? 'Prochain : ' : late ? 'En retard · prévu le ' : 'Prévu le '}{formatDay(r.next_due, { day: 'numeric', month: 'long' })}</small>
+                    <small className={late ? 'late' : ''}>{done ? 'Prochain : ' : late ? 'En retard · prévu le ' : 'Prévu le '}{formatDay(r.next_due, { day: 'numeric', month: 'long', ...(r.freq === 'year' ? { year: 'numeric' } : {}) })}</small>
                   </span>
                   <button className="icon-btn" aria-label="Modifier" onClick={() => setDialog({ type: 'recurring', item: r })}><Pencil size={16} /></button>
-                  {!done && <button className="btn btn-primary" onClick={() => confirm(r, false)}><Check size={16} />Valider</button>}
+                  {!done && <button className="btn btn-primary" onClick={() => confirm(r)}><Check size={16} />Valider</button>}
                 </li>
               );
             })}
@@ -123,6 +152,9 @@ function RecurringForm({ item, ctx, onClose }) {
     category: item?.category || '',
     label: item?.label || '',
     day: String(item?.day_of_month || 1),
+    freq: item?.freq || 'month',
+    weekday: String(item ? weekdayOf(item.next_due) : weekdayOf(today())),
+    date: item?.next_due || today(),
   });
   const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));
   const from = wallets.find((w) => w.id === f.wallet_id);
@@ -138,11 +170,21 @@ function RecurringForm({ item, ctx, onClose }) {
     ? Math.round(convert(typed, from.currency, to.currency, settings) * 100) / 100
     : '';
 
-  const save = () =>
-    ctx.act(() => {
+  // Tant que le rythme et le jour ne changent pas, on garde la date déjà prévue.
+  const nextDue = () => {
+    const same = item && (item.freq || 'month') === f.freq;
+    if (f.freq === 'year') return f.date;
+    if (f.freq === 'week') return same && weekdayOf(item.next_due) === Number(f.weekday) ? item.next_due : nextWeekly(Number(f.weekday));
+    return same && Number(f.day) === item.day_of_month ? item.next_due : nextMonthly(Number(f.day));
+  };
+
+  const save = () => {
+    const entered = parseAmount(f.amount);
+    const unchanged = item && entered === (item.origin_amount ?? item.amount) && money === (item.origin_currency ?? from?.currency);
+    if (entered > 0 && !unchanged && !sureAmount(entered, money, settings)) return undefined;
+    return ctx.act(() => {
       const entered = need(f.amount);
       const amount = foreign ? onAccount(entered) : entered;
-      const day = Number(f.day);
       const payload = {
         kind: f.kind,
         wallet_id: f.wallet_id,
@@ -153,14 +195,15 @@ function RecurringForm({ item, ctx, onClose }) {
         to_amount: transfer ? (cross ? need(f.to_amount || str(suggestion)) : amount) : null,
         category: transfer ? '' : f.category || categories[0],
         label: f.label,
-        // Le jour n'a pas changé : on garde le mois déjà prévu.
-        next_due: item && day === item.day_of_month ? item.next_due : nextMonthly(day),
+        freq: f.freq,
+        next_due: nextDue(),
       };
       return api(item ? 'PUT' : 'POST', item ? `/recurring/${item.id}` : '/recurring', payload);
     }, onClose);
+  };
 
   return (
-    <Sheet title={item ? 'Modifier' : 'Chaque mois'} onClose={onClose}>
+    <Sheet title={item ? 'Modifier' : 'Ça revient'} onClose={onClose}>
       {!options.length ? (
         <p>Créez d’abord un compte.</p>
       ) : (
@@ -171,10 +214,14 @@ function RecurringForm({ item, ctx, onClose }) {
             <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
             {!transfer && <Field label="Devise"><Select value={money} onChange={up('money')} options={CURRENCIES} /></Field>}
           </div>
+          {typed > 0 && from && <p className="hint num">{equivalent(typed, money, settings)}</p>}
           {foreign && typed > 0 && (
             <p className="hint">Environ {format(onAccount(typed), from.currency)} sur ce compte. La conversion est refaite au taux des réglages quand vous validez.</p>
           )}
-          <Field label="Jour du mois"><Select value={f.day} onChange={up('day')} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} /></Field>
+          <Field label="Rythme"><Select value={f.freq} onChange={up('freq')} options={[['week', 'Chaque semaine'], ['month', 'Chaque mois'], ['year', 'Chaque année']]} /></Field>
+          {f.freq === 'month' && <Field label="Jour du mois"><Select value={f.day} onChange={up('day')} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} /></Field>}
+          {f.freq === 'week' && <Field label="Jour de la semaine"><Select value={f.weekday} onChange={up('weekday')} options={WEEKDAYS.map((label, i) => [String(i + 1), label])} /></Field>}
+          {f.freq === 'year' && <Field label="Prochaine échéance"><Input type="date" value={f.date} onChange={up('date')} required /></Field>}
           <Field label={transfer ? 'Depuis' : 'Compte'}><Select value={f.wallet_id} onChange={up('wallet_id')} options={options} /></Field>
           {transfer && <Field label="Vers"><Select value={f.to_wallet_id} onChange={up('to_wallet_id')} required options={[['', 'Choisir…'], ...options.filter(([v]) => v !== f.wallet_id)]} /></Field>}
           {cross && <Field label="Montant reçu"><Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggestion)} /></Field>}
@@ -183,8 +230,8 @@ function RecurringForm({ item, ctx, onClose }) {
       )}
       {item && (
         <div className="danger-row">
-          {item.next_due.slice(0, 7) <= today().slice(0, 7) && (
-            <button type="button" className="btn btn-quiet" onClick={() => ctx.act(() => api('POST', `/recurring/${item.id}/confirm`, { due: item.next_due, skip: true, paid_on: today() }), onClose).catch(ctx.fail)}>Passer ce mois</button>
+          {!plannedDone(item) && (
+            <button type="button" className="btn btn-quiet" onClick={() => ctx.act(() => api('POST', `/recurring/${item.id}/confirm`, { due: item.next_due, skip: true, paid_on: today() }), onClose).catch(ctx.fail)}>Passer cette fois</button>
           )}
           <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/recurring/${item.id}`), onClose).catch(ctx.fail)}>Supprimer</ConfirmButton>
         </div>

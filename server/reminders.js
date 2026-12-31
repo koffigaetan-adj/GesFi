@@ -27,7 +27,7 @@ async function linesFor(uid, settings) {
     if (t.toReceive) lines.push(`${w.name} : c’est le moment de recevoir ${format(t.total, w.currency)}`);
   }
   const confirm = recurring.filter((r) => r.next_due <= now).length;
-  if (confirm) lines.push(`${confirm} opération(s) du mois à valider`);
+  if (confirm) lines.push(`${confirm} opération(s) prévue(s) à valider`);
   // Le pointage n'est rappelé que le jour prévu, pas tous les jours qui suivent.
   if (checkDue(settings, wallets, checks) && checkSchedule(settings).last === now) lines.push('Pointage de vos comptes à faire');
   return lines;

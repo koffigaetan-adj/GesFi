@@ -199,6 +199,31 @@ export function goalPlan(wallet, balance, now = today()) {
   return { perMonth: Math.ceil((wallet.goal - balance) / months), months, late: wallet.goal_date < now };
 }
 
+// À partir de cette somme (en euros), on fait confirmer : une devise oubliée change tout.
+const LARGE = 5000;
+export const isLarge = (amount, currency, settings) => convert(amount, currency, 'EUR', settings) >= LARGE;
+/** « ≈ 32 798 F CFA » : la somme saisie, relue dans l'autre monnaie. */
+export function equivalent(amount, currency, settings) {
+  if (!(amount > 0)) return null;
+  const other = currency === 'EUR' ? 'XOF' : 'EUR';
+  return `${format(amount, currency)} ≈ ${format(convert(amount, currency, other, settings), other)}`;
+}
+/** Question posée avant d'enregistrer une grosse somme ; faux si la personne renonce. */
+export const sureAmount = (amount, currency, settings) =>
+  !isLarge(amount, currency, settings) || window.confirm(`${equivalent(amount, currency, settings)}\n\nC’est un gros montant. La devise est-elle la bonne ?`);
+
+/** Nombre de passages d'une opération prévue jusqu'à la date « end ». */
+export function occurrences(r, end) {
+  if (r.next_due > end) return 0;
+  if (r.freq !== 'week') return 1;
+  return 1 + Math.floor((new Date(`${end}T12:00:00`) - new Date(`${r.next_due}T12:00:00`)) / (7 * 86400000));
+}
+/** Déjà réglé pour la période : la semaine qui vient, sinon le mois en cours. */
+export const plannedDone = (r, now = today()) =>
+  r.freq === 'week' ? r.next_due > addDays(now, 6) : r.next_due.slice(0, 7) > now.slice(0, 7);
+// Part mensuelle d'un montant selon son rythme.
+const PER_MONTH = { week: 52 / 12, month: 1, year: 1 / 12 };
+
 /** Ce qui revient chaque mois, dans la devise d'affichage : sorties (détaillées), entrées, mises de côté. */
 export function monthlyPlan({ recurring, wallets, settings }, month = today().slice(0, 7)) {
   const main = settings.display_currency;
@@ -207,13 +232,14 @@ export function monthlyPlan({ recurring, wallets, settings }, month = today().sl
   const byCategory = {};
   for (const r of recurring) {
     const from = byId[r.wallet_id];
-    const value = convert(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency, main, settings);
+    const once = convert(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency, main, settings);
+    const value = once * PER_MONTH[r.freq || 'month'];
     if (r.kind === 'income') plan.income += value;
     else if (r.kind === 'expense') {
       plan.expenses += value;
       byCategory[r.category] = (byCategory[r.category] || 0) + value;
       // Pas encore validé pour ce mois-ci (ou en retard).
-      if (r.next_due.slice(0, 7) <= month) plan.pending += value;
+      plan.pending += once * occurrences(r, addDays(addMonths(`${month}-01`, 1), -1));
     } else if (byId[r.to_wallet_id]?.kind === 'savings' && from.kind !== 'savings') plan.saved += value;
   }
   plan.left = plan.income - plan.expenses - plan.saved;
@@ -236,12 +262,13 @@ export function monthForecast(data, now = today()) {
     const from = byId[r.wallet_id];
     const to = byId[r.to_wallet_id];
     // Prévu dans une autre devise : on convertit la somme d'origine au taux du jour.
-    const planned = () => inMain(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency);
+    const times = occurrences(r, end);
+    const planned = () => times * inMain(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency);
     if (r.kind === 'income' && spendable(from)) lines.income += planned();
     if (r.kind === 'expense' && spendable(from)) lines.expenses += planned();
     // Mettre de côté retire de l'argent disponible ; les tontines sont comptées à part.
-    if (r.kind === 'transfer' && spendable(from) && to?.kind === 'savings') lines.expenses += inMain(r.amount, from.currency);
-    if (r.kind === 'transfer' && !spendable(from) && from?.kind === 'savings' && spendable(to)) lines.income += inMain(r.to_amount, to.currency);
+    if (r.kind === 'transfer' && spendable(from) && to?.kind === 'savings') lines.expenses += times * inMain(r.amount, from.currency);
+    if (r.kind === 'transfer' && !spendable(from) && from?.kind === 'savings' && spendable(to)) lines.income += times * inMain(r.to_amount, to.currency);
   }
   const debtOf = Object.fromEntries(debts.map((d) => [d.id, d]));
   for (const i of installments.filter((x) => !x.operation_id && x.due_date <= end)) {

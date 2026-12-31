@@ -211,3 +211,6 @@ create table if not exists note (
   updated_at timestamptz not null default now()
 );
 create index if not exists note_user_idx on note (user_id);
+
+-- Rythme d’une opération prévue : chaque semaine, mois ou année.
+alter table recurring add column if not exists freq text not null default 'month' check (freq in ('week','month','year'));

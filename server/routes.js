@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { auth } from './auth.js';
 import { query, transaction } from './db.js';
 import { BANKS } from '../src/data/banks.js';
-import { convert } from '../src/lib/money.js';
+import { addDays, convert } from '../src/lib/money.js';
 
 export const data = new Hono();
 
@@ -415,19 +415,23 @@ data.delete('/operations/:id', async (c) => {
 });
 
 // ───────── Opérations qui se répètent ─────────
-const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ next_due: day });
+const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ next_due: day, freq: z.enum(['week', 'month', 'year']).default('month') });
 
 async function recurringValues(q, uid, r) {
   // Mêmes contrôles qu'une opération (propriété des comptes, devises).
   const [kind, wallet, to, amount, toAmount, category, label, , originAmount, originCurrency] = await operationValues(q, uid, { ...r, occurred_on: r.next_due });
-  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due, originAmount, originCurrency];
+  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due, originAmount, originCurrency, r.freq];
 }
 
-/** Même jour le mois suivant ; le 31 devient le dernier jour des mois plus courts. */
-function followingMonth(date, dayOfMonth) {
+/** La fois d'après, selon le rythme. */
+const followingDate = (r) =>
+  r.freq === 'week' ? addDays(r.next_due, 7) : followingMonth(r.next_due, r.day_of_month, r.freq === 'year' ? 12 : 1);
+
+/** Même jour, un ou douze mois plus tard ; le 31 devient le dernier jour des mois plus courts. */
+function followingMonth(date, dayOfMonth, step) {
   const [y, m] = date.split('-').map(Number);
-  const length = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(dayOfMonth, length))).toISOString().slice(0, 10);
+  const length = new Date(Date.UTC(y, m - 1 + step + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + step, Math.min(dayOfMonth, length))).toISOString().slice(0, 10);
 }
 
 data.post('/recurring', async (c) => {
@@ -435,8 +439,8 @@ data.post('/recurring', async (c) => {
   const r = await body(c, recurringSchema);
   await transaction(async (q) => {
     await q(
-      `insert into recurring (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, day_of_month, next_due, origin_amount, origin_currency)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      `insert into recurring (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, day_of_month, next_due, origin_amount, origin_currency, freq)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [uid, ...(await recurringValues(q, uid, r))],
     );
   });
@@ -451,7 +455,7 @@ data.put('/recurring/:id', async (c) => {
     found(await q('select id from recurring where id=$1 and user_id=$2 for update', [recId, uid]));
     await q(
       `update recurring set kind=$3, wallet_id=$4, to_wallet_id=$5, amount=$6, to_amount=$7, category=$8, label=$9,
-         day_of_month=$10, next_due=$11, origin_amount=$12, origin_currency=$13 where id=$1 and user_id=$2`,
+         day_of_month=$10, next_due=$11, origin_amount=$12, origin_currency=$13, freq=$14 where id=$1 and user_id=$2`,
       [recId, uid, ...(await recurringValues(q, uid, r))],
     );
   });
@@ -488,7 +492,7 @@ data.post('/recurring/:id/confirm', async (c) => {
       );
     }
     if (!p.skip) await reconcile(q, uid, r.wallet_id, r.to_wallet_id);
-    await q('update recurring set next_due=$2 where id=$1', [recId, followingMonth(r.next_due, r.day_of_month)]);
+    await q('update recurring set next_due=$2 where id=$1', [recId, followingDate(r)]);
   });
   return c.json({ ok: true });
 });
@@ -762,7 +766,7 @@ const backupSchema = z.object({
     debts: list({ id, label: text().min(1), creditor: text(60), note: text(500), currency, direction: z.enum(['owe', 'owed']).default('owe'), created_at: stamp, operation_id: id.nullable().default(null) }),
     installments: list({ debt_id: id, due_date: day, amount: positive, operation_id: id.nullable() }),
     checks: list({ wallet_id: id, checked_on: day, balance: money, gap: money, operation_id: id.nullable(), created_at: stamp }),
-    recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day, origin_amount: positive.nullable().default(null), origin_currency: currency.nullable().default(null) }),
+    recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day, origin_amount: positive.nullable().default(null), origin_currency: currency.nullable().default(null), freq: z.enum(['week', 'month', 'year']).default('month') }),
     budgets: list({ category, amount: positive, currency }),
     // Absent des sauvegardes d'avant les notes : on garde alors les notes en place.
     notes: z.array(z.object({ title: text(), body: text(10000), pinned: z.boolean(), updated_at: stamp })).max(20000).optional(),
@@ -808,7 +812,7 @@ data.post('/restore', async (c) => {
       d.installments.map((i) => own(i, { debt_id: ref(i.debt_id), operation_id: ref(i.operation_id) })));
     await insertRows(q, 'balance_check', { user_id: 'text', wallet_id: 'uuid', checked_on: 'date', balance: 'numeric', gap: 'numeric', operation_id: 'uuid', created_at: 'timestamptz' },
       d.checks.map((x) => own(x, { wallet_id: ref(x.wallet_id), operation_id: ref(x.operation_id) })));
-    await insertRows(q, 'recurring', { user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', day_of_month: 'smallint', next_due: 'date', origin_amount: 'numeric', origin_currency: 'text' },
+    await insertRows(q, 'recurring', { user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', day_of_month: 'smallint', next_due: 'date', origin_amount: 'numeric', origin_currency: 'text', freq: 'text' },
       d.recurring.map((x) => own(x, { wallet_id: ref(x.wallet_id), to_wallet_id: ref(x.to_wallet_id) })));
     await insertRows(q, 'budget', { user_id: 'text', category: 'text', amount: 'numeric', currency: 'text' }, d.budgets.map((b) => own(b)));
     await insertRows(q, 'note', { user_id: 'text', title: 'text', body: 'text', pinned: 'boolean', updated_at: 'timestamptz' }, (d.notes || []).map((n) => own(n)));

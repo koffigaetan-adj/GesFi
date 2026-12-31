@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate, CURRENCIES, unit } from '../lib/money.js';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate, CURRENCIES, unit, equivalent, sureAmount } from '../lib/money.js';
 import { Alert, Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
 import WalletLogo from './WalletLogo.jsx';
 import MonthPicker from './MonthPicker.jsx';
@@ -312,7 +312,15 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
       </Sheet>
     );
 
-  const save = () =>
+  // Grosse somme : faire confirmer la devise, sauf si elle n'a pas changé.
+  const save = () => {
+    const entered = parseAmount(f.amount);
+    const unchanged = operation && entered === (operation.origin_amount ?? operation.amount) && money === (operation.origin_currency ?? from?.currency);
+    if (entered > 0 && !unchanged && !sureAmount(entered, money, ctx.data.settings)) return undefined;
+    return record();
+  };
+
+  const record = () =>
     ctx.act(async () => {
       const typed = need(f.amount);
       const amount = foreign ? need(f.debited || str(converted()), 'Montant débité invalide.') : typed;
@@ -369,6 +377,7 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
         <Field label={transfer ? 'Depuis' : f.kind === 'income' ? 'Reçu sur' : 'Payé avec'}>
           <Select value={f.wallet_id} onChange={up('wallet_id')} options={walletOptions(wallets, keep)} />
         </Field>
+        {from && parseAmount(f.amount) > 0 && <p className="hint num">{equivalent(parseAmount(f.amount), money, ctx.data.settings)}</p>}
         {foreign && (
           <Field
             label={`Montant ${f.kind === 'income' ? 'reçu' : 'débité'} sur ce compte (${unit(from.currency)})`}
@@ -442,7 +451,12 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   const foreign = account && account.currency !== f.currency;
   const proposed = foreign && total ? str(Math.round(convert(total, f.currency, account.currency, ctx.data.settings) * 100) / 100) : '';
 
-  const save = () =>
+  const save = () => {
+    if (!debt && total > 0 && !sureAmount(total, f.currency, ctx.data.settings)) return undefined;
+    return record();
+  };
+
+  const record = () =>
     ctx.act(async () => {
       const base = { label: f.label, creditor: f.creditor, note: f.note };
       if (debt) return api('PUT', `/debts/${debt.id}`, base);
@@ -465,6 +479,7 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
               <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
               <Field label="Devise"><Select value={f.currency} onChange={up('currency')} options={CURRENCIES} /></Field>
             </div>
+            {total > 0 && <p className="hint num">{equivalent(total, f.currency, ctx.data.settings)}</p>}
             <div className="row">
               <Field label="Nombre d’échéances"><Input type="number" min="1" max="120" value={f.count} onChange={up('count')} required /></Field>
               <Field label="Première échéance"><Input type="date" value={f.first} onChange={up('first')} required /></Field>

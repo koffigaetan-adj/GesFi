@@ -237,7 +237,7 @@ function Shell({ user, path, go }) {
         ))}
         {toConfirm.length > 0 && route === '/' && (
           <button className="callout" onClick={() => go('/prevu')}>
-            <strong>À valider : {toConfirm.length} opération{toConfirm.length > 1 ? 's' : ''} du mois</strong>
+            <strong>À valider : {toConfirm.length} opération{toConfirm.length > 1 ? 's' : ''} prévue{toConfirm.length > 1 ? 's' : ''}</strong>
             <span>{toConfirm.slice(0, 3).map((r) => r.label || r.category || 'Virement').join(', ')}</span>
           </button>
         )}
