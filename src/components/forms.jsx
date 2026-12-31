@@ -383,10 +383,11 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   const [f, set] = useState({
     label: debt?.label || '', creditor: debt?.creditor || '', note: debt?.note || '', currency: debt?.currency || 'EUR',
     amount: '', mode: 'total', count: '1', first: today(),
-    walletId: '', moved: '', date: today(),
+    age: '', walletId: '', moved: '', date: today(),
   });
   const accounts = ctx.data.wallets.filter((w) => !w.tontine && !w.archived);
-  const account = accounts.find((w) => w.id === f.walletId);
+  // Une dette ancienne est déjà dans les soldes : aucun compte à toucher.
+  const account = f.age === 'new' ? accounts.find((w) => w.id === f.walletId) : undefined;
   const up = (key) => (value) => set((s) => ({ ...s, [key]: value }));
   const count = Math.max(1, Math.min(120, Number.parseInt(f.count, 10) || 1));
 
@@ -445,14 +446,27 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
         )}
         {!debt && accounts.length > 0 && (
           <>
-            <Field label={owed ? 'D’où est sorti l’argent prêté ?' : 'Sur quel compte est arrivé l’argent ?'}>
+            <Field
+              label={owed ? 'Est-ce un ancien prêt ?' : 'Est-ce une ancienne dette ?'}
+              hint={f.age === 'old' ? 'Vos soldes ne changent pas.' : null}
+            >
               <Select
-                value={f.walletId}
-                onChange={up('walletId')}
+                value={f.age}
+                onChange={up('age')}
                 required
-                options={[['', 'Choisir…'], ['none', owed ? 'Aucun compte (déjà compté, ou pas d’argent)' : 'Aucun (achat à crédit, ou déjà compté)'], ...walletOptions(accounts)]}
+                options={[['', 'Choisir…'], ['old', owed ? 'Oui, j’avais prêté avant' : 'Oui, elle date d’avant'], ['new', owed ? 'Non, je viens de prêter' : 'Non, elle est nouvelle']]}
               />
             </Field>
+            {f.age === 'new' && (
+              <Field label={owed ? 'D’où est sorti l’argent prêté ?' : 'Sur quel compte est arrivé l’argent ?'}>
+                <Select
+                  value={f.walletId}
+                  onChange={up('walletId')}
+                  required
+                  options={[['', 'Choisir…'], ...walletOptions(accounts), ['none', owed ? 'Aucun compte (pas d’argent sorti)' : 'Aucun compte (achat à crédit)']]}
+                />
+              </Field>
+            )}
             {account && (
               <div className="row">
                 {foreign && (
