@@ -39,7 +39,7 @@ export default function Accounts({ ctx }) {
             ) : (
               <span className={`num ${balance < 0 ? 'neg' : ''}`}>{format(balance, w.currency)}</span>
             )}
-            {w.currency !== main && <small className="num">≈ {format(convert(Math.abs(balance), w.currency, main, settings.xof_per_eur) * (w.tontine ? 1 : Math.sign(balance) || 1), main)}</small>}
+            {w.currency !== main && <small className="num">≈ {format(convert(Math.abs(balance), w.currency, main, settings) * (w.tontine ? 1 : Math.sign(balance) || 1), main)}</small>}
           </span>
         </button>
       </li>
@@ -71,7 +71,7 @@ export default function Accounts({ ctx }) {
           const subs = visible.filter((s) => s.parent_id === root.id);
           const total = [root, ...subs]
             .filter((w) => !w.archived)
-            .reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings.xof_per_eur), 0);
+            .reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings), 0);
           return (
             <section className="card" key={root.id}>
               <ul className="list">{[row(root, false), ...subs.map((s) => row(s, true))]}</ul>
@@ -91,7 +91,7 @@ export default function Accounts({ ctx }) {
             </>
           )}
           {!selected.tontine && selected.currency !== main && (
-            <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings.xof_per_eur), main)}</p>
+            <p className="hint">≈ {format(convert(balanceAt(selected, operations), selected.currency, main, settings), main)}</p>
           )}
           {selected.tontine && <Tontine wallet={selected} ctx={ctx} onPay={() => setMoney({ wallet: selected, mode: 'pay' })} onReceive={() => setMoney({ wallet: selected, mode: 'receive' })} />}
           {!selected.tontine && <div className="toolbar">

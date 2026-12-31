@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api.js';
 import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
-import { checkSchedule, download, formatDay } from '../lib/money.js';
+import { checkSchedule, download, formatDay, CURRENCIES } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
 import ManageWallets from '../components/ManageWallets.jsx';
 import ProfileSettings from '../components/ProfileSettings.jsx';
@@ -15,6 +15,7 @@ import { Alert, Amount, Field, Form, Input, Segmented, Select, Sheet, PasswordFi
 export default function Settings({ ctx }) {
   const { settings } = ctx.data;
   const [rate, setRate] = useState(String(settings.xof_per_eur).replace('.', ','));
+  const [usd, setUsd] = useState(String(settings.usd_per_eur).replace('.', ','));
   const [currency, setCurrency] = useState(settings.display_currency);
   const [theme, setTheme] = useState(getTheme);
   const [frequency, setFrequency] = useState(settings.check_frequency);
@@ -34,8 +35,9 @@ export default function Settings({ ctx }) {
   const save = () =>
     ctx.act(async () => {
       const xof_per_eur = Math.round(Number(rate.replace(',', '.')) * 1000) / 1000;
-      if (!(xof_per_eur > 0)) throw new Error('Taux invalide.');
-      await api('PUT', '/settings', { ...settings, xof_per_eur, display_currency: currency });
+      const usd_per_eur = Math.round(Number(usd.replace(',', '.')) * 10000) / 10000;
+      if (!(xof_per_eur > 0) || !(usd_per_eur > 0)) throw new Error('Taux invalide.');
+      await api('PUT', '/settings', { ...settings, xof_per_eur, usd_per_eur, display_currency: currency });
     });
 
   return (
@@ -48,8 +50,9 @@ export default function Settings({ ctx }) {
           <Segmented label="Thème" value={theme} onChange={(t) => { setTheme(t); applyTheme(t); }} options={[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']]} />
         </div>
         <Form onSubmit={save} submit="Enregistrer">
-          <Field label="Devise des totaux"><Select value={currency} onChange={setCurrency} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+          <Field label="Devise des totaux"><Select value={currency} onChange={setCurrency} options={CURRENCIES} /></Field>
           <Field label="1 € en francs CFA" hint="Parité fixe : 655,957. À modifier seulement pour appliquer un autre taux."><Amount value={rate} onChange={setRate} decimals={3} /></Field>
+          <Field label="1 € en dollars américains" hint="Ce cours change souvent : mettez-le à jour de temps en temps."><Amount value={usd} onChange={setUsd} decimals={4} /></Field>
         </Form>
         <a className="link" href="https://www.google.com/search?q=1+euro+en+franc+CFA" target="_blank" rel="noreferrer">Vérifier le taux sur Google</a>
       </section>

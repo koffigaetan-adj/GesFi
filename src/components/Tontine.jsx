@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { convert, format, formatDay, parseAmount, today, tontineStatus } from '../lib/money.js';
+import { convert, format, formatDay, parseAmount, today, tontineStatus, unit } from '../lib/money.js';
 import { Amount, Field, Form, Input, Select, Sheet } from './ui.jsx';
 import { walletOptions } from './forms.jsx';
 
@@ -47,14 +47,13 @@ export function TontineMoney({ wallet, mode, ctx, onClose }) {
   const [date, setDate] = useState(today());
   const account = usable.find((w) => w.id === accountId);
   const foreign = account && account.currency !== wallet.currency;
-  const unit = (currency) => (currency === 'XOF' ? 'FCFA' : '€');
 
   // Montant dans la devise du compte, proposé au taux des réglages et modifiable.
   const propose = (value, id) => {
     const target = usable.find((w) => w.id === id);
     const n = parseAmount(value);
     if (!target || target.currency === wallet.currency || Number.isNaN(n)) return setConverted('');
-    setConverted(str(Math.round(convert(n, wallet.currency, target.currency, ctx.data.settings.xof_per_eur) * 100) / 100));
+    setConverted(str(Math.round(convert(n, wallet.currency, target.currency, ctx.data.settings) * 100) / 100));
   };
 
   const save = () =>

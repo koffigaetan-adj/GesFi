@@ -1,16 +1,15 @@
-import { KINDS, addDays, convert, heldBalance, tontineOwed, format, formatDay, today, tontineStatus } from './money.js';
+import { KINDS, addDays, convert, heldBalance, tontineOwed, format, formatDay, today, tontineStatus, unit } from './money.js';
 
 const TYPES = { income: 'Entrée', expense: 'Sortie', transfer: 'Virement', adjustment: 'Écart de pointage' };
-const UNITS = { EUR: 'euros', XOF: 'francs CFA' };
+const UNITS = { EUR: 'euros', XOF: 'francs CFA', USD: 'dollars américains' };
 const round = (n) => Math.round(n * 100) / 100;
 
 /** Tout le contenu du bilan d'une période, commun au PDF et à l'Excel. */
 export function buildReport(data, { from, to, title }) {
   const { wallets, operations, debts, installments, settings } = data;
   const currency = settings.display_currency;
-  const rate = settings.xof_per_eur;
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
-  const inMain = (amount, cur) => convert(amount, cur, currency, rate);
+  const inMain = (amount, cur) => convert(amount, cur, currency, settings);
   const end = to > today() ? today() : to;
   const ops = operations.filter((o) => o.occurred_on >= from && o.occurred_on <= to).sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
 
@@ -55,7 +54,7 @@ export function buildReport(data, { from, to, title }) {
       account: byId[o.wallet_id].name,
       to: byId[o.to_wallet_id]?.name || '',
       category: o.kind === 'transfer' ? '' : o.category,
-      label: o.label,
+      label: o.origin_currency ? [o.label, `(${format(o.origin_amount, o.origin_currency)})`].filter(Boolean).join(' ').replace(/[  ]/g, ' ') : o.label,
       amount: o.kind === 'expense' ? -o.amount : o.amount,
       currency: byId[o.wallet_id].currency,
     })),
@@ -88,7 +87,7 @@ export function buildReport(data, { from, to, title }) {
 // ───────── Excel ─────────
 const HEAD = { fontWeight: 'bold', textColor: '#FFFFFF', backgroundColor: '#404550' };
 const head = (...labels) => labels.map((value) => ({ value, ...HEAD }));
-const money = (value, currency) => ({ value, type: Number, format: currency === 'XOF' ? '#,##0 "FCFA";-#,##0 "FCFA"' : '#,##0.00 "€";-#,##0.00 "€"' });
+const money = (value, currency) => ({ value, type: Number, format: currency === 'XOF' ? '#,##0 "FCFA";-#,##0 "FCFA"' : `#,##0.00 "${unit(currency)}";-#,##0.00 "${unit(currency)}"` });
 const text = (value) => ({ value: value || '', type: String });
 const date = (value) => (value ? { value: new Date(`${value}T00:00:00Z`), type: Date, format: 'dd/mm/yyyy' } : text(''));
 const widths = (...list) => list.map((width) => ({ width }));

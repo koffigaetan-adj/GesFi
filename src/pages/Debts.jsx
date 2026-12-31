@@ -27,8 +27,8 @@ export default function Debts({ ctx }) {
     .filter((r) => (view === 'done' ? r.done : !r.done))
     .sort((a, b) => (a.next?.due_date || '9').localeCompare(b.next?.due_date || '9'));
   const main = settings.display_currency;
-  const remaining = rows.reduce((s, r) => s + convert(r.total - r.paid, r.debt.currency, main, settings.xof_per_eur), 0)
-    + (owed ? 0 : wallets.reduce((s, w) => s + (w.archived ? 0 : convert(tontineOwed(w, operations), w.currency, main, settings.xof_per_eur)), 0));
+  const remaining = rows.reduce((s, r) => s + convert(r.total - r.paid, r.debt.currency, main, settings), 0)
+    + (owed ? 0 : wallets.reduce((s, w) => s + (w.archived ? 0 : convert(tontineOwed(w, operations), w.currency, main, settings)), 0));
   const paidFrom = (inst) => {
     const op = operations.find((o) => o.id === inst.operation_id);
     return op && `${owed ? 'Reçu' : 'Payé'} le ${formatDay(op.occurred_on)} · ${wallets.find((w) => w.id === op.wallet_id)?.name}`;
@@ -77,7 +77,7 @@ export default function Debts({ ctx }) {
                 <li key={i.id} className="inst">
                   <span className="grow">
                     <strong className="num">{format(i.amount, debt.currency)}</strong>
-                    {debt.currency !== main && <small className="num">≈ {format(convert(i.amount, debt.currency, main, settings.xof_per_eur), main)}</small>}
+                    {debt.currency !== main && <small className="num">≈ {format(convert(i.amount, debt.currency, main, settings), main)}</small>}
                     <small className={late ? 'late' : ''}>
                       {i.operation_id ? paidFrom(i) : `${late ? 'En retard · ' : ''}${formatDay(i.due_date)}`}
                     </small>

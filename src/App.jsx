@@ -249,7 +249,7 @@ function Shell({ user, path, go }) {
         {['/', '/comptes', '/dettes', '/operations'].includes(route) && (
           <div className="currency">
             <span>Voir en</span>
-            <Segmented label="Devise d’affichage" value={data.settings.display_currency} onChange={showIn} options={[['EUR', 'Euro'], ['XOF', 'FCFA']]} />
+            <Segmented label="Devise d’affichage" value={data.settings.display_currency} onChange={showIn} options={[['EUR', 'Euro'], ['XOF', 'FCFA'], ['USD', 'Dollar']]} />
           </div>
         )}
         <Page key={route === '/reglages' ? data.settings.display_currency : route} ctx={ctx} />

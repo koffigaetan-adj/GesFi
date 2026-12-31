@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { auth } from './auth.js';
 import { query, transaction } from './db.js';
 import { BANKS } from '../src/data/banks.js';
+import { convert } from '../src/lib/money.js';
 
 export const data = new Hono();
 
@@ -38,7 +39,7 @@ data.use('*', async (c, next) => {
 });
 
 const id = z.string().uuid();
-const currency = z.enum(['EUR', 'XOF']);
+const currency = z.enum(['EUR', 'XOF', 'USD']);
 const money = z.number().finite().min(-1e12).max(1e12).transform((n) => Math.round(n * 100) / 100);
 const positive = money.refine((n) => n > 0);
 const text = (max = 120) => z.string().trim().max(max);
@@ -102,7 +103,7 @@ async function reconcile(q, uid, ...walletIds) {
   }
 }
 
-const SETTINGS_DEFAULT = { xof_per_eur: 655.957, display_currency: 'EUR', check_frequency: 'weekly', check_day: 7, remind_days: 1, email_reminders: false };
+const SETTINGS_DEFAULT = { xof_per_eur: 655.957, usd_per_eur: 1.07, display_currency: 'EUR', check_frequency: 'weekly', check_day: 7, remind_days: 1, email_reminders: false };
 
 // ───────── Lecture globale ─────────
 data.get('/data', async (c) => {
@@ -117,7 +118,7 @@ data.get('/data', async (c) => {
       'select * from balance_check where user_id = $1 order by checked_on desc, created_at desc',
       'select * from recurring where user_id = $1 order by next_due, created_at',
       'select category, amount, currency from budget where user_id = $1 order by category',
-      'select xof_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders from user_settings where user_id = $1',
+      'select xof_per_eur, usd_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders from user_settings where user_id = $1',
     ].map((sql) => query(sql, [uid])),
   );
   // Tri ici plutôt qu'en SQL : une base pas encore mise à jour continue de s'afficher.
@@ -280,6 +281,9 @@ const operationSchema = z.object({
   category: text(40),
   label: text(),
   occurred_on: pastDay,
+  // Somme d'origine d'une sortie ou d'une entrée faite dans une autre devise que le compte.
+  origin_amount: positive.nullable().default(null),
+  origin_currency: currency.nullable().default(null),
 });
 
 const noTontine = (w) => {
@@ -299,7 +303,9 @@ async function operationValues(q, uid, op) {
     toAmount = to.currency === from.currency ? op.amount : op.to_amount;
     if (!toAmount) throw new Refused('Indiquez le montant reçu dans la devise du compte de destination.');
   }
-  return [op.kind, op.wallet_id, toId, op.amount, toAmount, op.category, op.label, op.occurred_on];
+  const foreign = op.kind !== 'transfer' && op.origin_amount && op.origin_currency && op.origin_currency !== from.currency;
+  return [op.kind, op.wallet_id, toId, op.amount, toAmount, op.category, op.label, op.occurred_on,
+    foreign ? op.origin_amount : null, foreign ? op.origin_currency : null];
 }
 
 data.post('/operations', async (c) => {
@@ -307,8 +313,8 @@ data.post('/operations', async (c) => {
   const op = await body(c, operationSchema.extend({ id: id.optional(), fee: positive.nullable().default(null) }));
   await transaction(async (q) => {
     const [created] = await q(
-      `insert into operation (id, user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on)
-       values (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (id) do nothing returning id`,
+      `insert into operation (id, user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on, origin_amount, origin_currency)
+       values (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict (id) do nothing returning id`,
       [op.id ?? null, uid, ...(await operationValues(q, uid, op))],
     );
     // Envoi répété : l'opération existe déjà, ses frais aussi.
@@ -384,7 +390,7 @@ data.put('/operations/:id', async (c) => {
       throw new Refused('Ce paiement est lié à une échéance : annulez-le depuis Dettes.', 409);
     await q(
       `update operation set kind=$3, wallet_id=$4, to_wallet_id=$5, amount=$6, to_amount=$7,
-         category=$8, label=$9, occurred_on=$10 where id=$1 and user_id=$2`,
+         category=$8, label=$9, occurred_on=$10, origin_amount=$11, origin_currency=$12 where id=$1 and user_id=$2`,
       [opId, uid, ...(await operationValues(q, uid, op))],
     );
     await reconcile(q, uid, old.wallet_id, old.to_wallet_id, op.wallet_id, op.to_wallet_id);
@@ -410,8 +416,8 @@ const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ nex
 
 async function recurringValues(q, uid, r) {
   // Mêmes contrôles qu'une opération (propriété des comptes, devises).
-  const [kind, wallet, to, amount, toAmount, category, label] = await operationValues(q, uid, { ...r, occurred_on: r.next_due });
-  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due];
+  const [kind, wallet, to, amount, toAmount, category, label, , originAmount, originCurrency] = await operationValues(q, uid, { ...r, occurred_on: r.next_due });
+  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due, originAmount, originCurrency];
 }
 
 /** Même jour le mois suivant ; le 31 devient le dernier jour des mois plus courts. */
@@ -426,8 +432,8 @@ data.post('/recurring', async (c) => {
   const r = await body(c, recurringSchema);
   await transaction(async (q) => {
     await q(
-      `insert into recurring (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, day_of_month, next_due)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `insert into recurring (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, day_of_month, next_due, origin_amount, origin_currency)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [uid, ...(await recurringValues(q, uid, r))],
     );
   });
@@ -442,7 +448,7 @@ data.put('/recurring/:id', async (c) => {
     found(await q('select id from recurring where id=$1 and user_id=$2 for update', [recId, uid]));
     await q(
       `update recurring set kind=$3, wallet_id=$4, to_wallet_id=$5, amount=$6, to_amount=$7, category=$8, label=$9,
-         day_of_month=$10, next_due=$11 where id=$1 and user_id=$2`,
+         day_of_month=$10, next_due=$11, origin_amount=$12, origin_currency=$13 where id=$1 and user_id=$2`,
       [recId, uid, ...(await recurringValues(q, uid, r))],
     );
   });
@@ -464,12 +470,20 @@ data.post('/recurring/:id/confirm', async (c) => {
     if (r.next_due !== p.due) throw new Refused('Déjà validé.', 409);
     if (!p.skip && (await q('select 1 from wallet where id in ($1,$2) and archived', [r.wallet_id, r.to_wallet_id])).length)
       throw new Refused('Le compte de cette opération est archivé : modifiez-la.', 409);
-    if (!p.skip)
+    if (!p.skip) {
+      // Prévu dans une autre devise : conversion au taux du moment.
+      let { amount } = r;
+      if (r.origin_currency) {
+        const wallet = await ownWallet(q, uid, r.wallet_id);
+        const [settings] = await q('select * from user_settings where user_id=$1', [uid]);
+        amount = cents(convert(r.origin_amount, r.origin_currency, wallet.currency, settings || SETTINGS_DEFAULT));
+      }
       await q(
-        `insert into operation (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [uid, r.kind, r.wallet_id, r.to_wallet_id, r.amount, r.to_amount, r.category, r.label, p.paid_on],
+        `insert into operation (user_id, kind, wallet_id, to_wallet_id, amount, to_amount, category, label, occurred_on, origin_amount, origin_currency)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [uid, r.kind, r.wallet_id, r.to_wallet_id, amount, r.to_amount, r.category, r.label, p.paid_on, r.origin_amount, r.origin_currency],
       );
+    }
     if (!p.skip) await reconcile(q, uid, r.wallet_id, r.to_wallet_id);
     await q('update recurring set next_due=$2 where id=$1', [recId, followingMonth(r.next_due, r.day_of_month)]);
   });
@@ -675,6 +689,7 @@ data.put('/settings', async (c) => {
     z
       .object({
         xof_per_eur: z.number().positive().max(100000),
+        usd_per_eur: z.number().positive().max(1000),
         display_currency: currency,
         check_frequency: z.enum(['weekly', 'monthly', 'off']),
         check_day: z.number().int().min(1).max(31),
@@ -684,11 +699,11 @@ data.put('/settings', async (c) => {
       .refine((v) => v.check_frequency !== 'weekly' || v.check_day <= 7),
   );
   await query(
-    `insert into user_settings (user_id, xof_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders) values ($1,$2,$3,$4,$5,$6,$7)
+    `insert into user_settings (user_id, xof_per_eur, display_currency, check_frequency, check_day, remind_days, email_reminders, usd_per_eur) values ($1,$2,$3,$4,$5,$6,$7,$8)
      on conflict (user_id) do update set xof_per_eur = excluded.xof_per_eur, display_currency = excluded.display_currency,
        check_frequency = excluded.check_frequency, check_day = excluded.check_day, remind_days = excluded.remind_days,
-       email_reminders = excluded.email_reminders`,
-    [c.get('uid'), s.xof_per_eur, s.display_currency, s.check_frequency, s.check_day, s.remind_days, s.email_reminders],
+       email_reminders = excluded.email_reminders, usd_per_eur = excluded.usd_per_eur`,
+    [c.get('uid'), s.xof_per_eur, s.display_currency, s.check_frequency, s.check_day, s.remind_days, s.email_reminders, s.usd_per_eur],
   );
   return c.json({ ok: true });
 });
@@ -715,11 +730,11 @@ const backupSchema = z.object({
   app: z.literal('gesfi'),
   data: z.object({
     wallets: list({ id, parent_id: id.nullable(), ...walletFields, currency, archived: z.boolean(), created_at: stamp, position: z.number().int().min(0).max(1000000).default(1000000) }),
-    operations: list({ id, kind: z.enum(['income', 'expense', 'transfer', 'adjustment']), wallet_id: id, to_wallet_id: id.nullable(), amount: money, to_amount: money.nullable(), category: text(40), label: text(), occurred_on: day, created_at: stamp, parent_id: id.nullable().default(null) }),
+    operations: list({ id, kind: z.enum(['income', 'expense', 'transfer', 'adjustment']), wallet_id: id, to_wallet_id: id.nullable(), amount: money, to_amount: money.nullable(), category: text(40), label: text(), occurred_on: day, created_at: stamp, parent_id: id.nullable().default(null), origin_amount: positive.nullable().default(null), origin_currency: currency.nullable().default(null) }),
     debts: list({ id, label: text().min(1), creditor: text(60), note: text(500), currency, direction: z.enum(['owe', 'owed']).default('owe'), created_at: stamp, operation_id: id.nullable().default(null) }),
     installments: list({ debt_id: id, due_date: day, amount: positive, operation_id: id.nullable() }),
     checks: list({ wallet_id: id, checked_on: day, balance: money, gap: money, operation_id: id.nullable(), created_at: stamp }),
-    recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day }),
+    recurring: list({ kind: z.enum(['income', 'expense', 'transfer']), wallet_id: id, to_wallet_id: id.nullable(), amount: positive, to_amount: positive.nullable(), category: text(40), label: text(), day_of_month: z.number().int().min(1).max(31), next_due: day, origin_amount: positive.nullable().default(null), origin_currency: currency.nullable().default(null) }),
     budgets: list({ category, amount: positive, currency }),
   }),
 });
@@ -755,7 +770,7 @@ data.post('/restore', async (c) => {
     const walletColumns = { id: 'uuid', user_id: 'text', parent_id: 'uuid', name: 'text', bank: 'text', currency: 'text', kind: 'text', initial_balance: 'numeric', goal: 'numeric', goal_date: 'date', tontine: 'jsonb', archived: 'boolean', created_at: 'timestamptz', position: 'integer' };
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => !w.parent_id));
     await insertRows(q, 'wallet', walletColumns, wallets.filter((w) => w.parent_id));
-    await insertRows(q, 'operation', { id: 'uuid', user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', occurred_on: 'date', created_at: 'timestamptz', parent_id: 'uuid' },
+    await insertRows(q, 'operation', { id: 'uuid', user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', occurred_on: 'date', created_at: 'timestamptz', parent_id: 'uuid', origin_amount: 'numeric', origin_currency: 'text' },
       d.operations.map((o) => own(o, { id: ref(o.id), wallet_id: ref(o.wallet_id), to_wallet_id: ref(o.to_wallet_id), parent_id: ref(o.parent_id) })));
     await insertRows(q, 'debt', { id: 'uuid', user_id: 'text', label: 'text', creditor: 'text', note: 'text', currency: 'text', direction: 'text', created_at: 'timestamptz', operation_id: 'uuid' },
       d.debts.map((x) => own(x, { id: ref(x.id), operation_id: ref(x.operation_id) })));
@@ -763,7 +778,7 @@ data.post('/restore', async (c) => {
       d.installments.map((i) => own(i, { debt_id: ref(i.debt_id), operation_id: ref(i.operation_id) })));
     await insertRows(q, 'balance_check', { user_id: 'text', wallet_id: 'uuid', checked_on: 'date', balance: 'numeric', gap: 'numeric', operation_id: 'uuid', created_at: 'timestamptz' },
       d.checks.map((x) => own(x, { wallet_id: ref(x.wallet_id), operation_id: ref(x.operation_id) })));
-    await insertRows(q, 'recurring', { user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', day_of_month: 'smallint', next_due: 'date' },
+    await insertRows(q, 'recurring', { user_id: 'text', kind: 'text', wallet_id: 'uuid', to_wallet_id: 'uuid', amount: 'numeric', to_amount: 'numeric', category: 'text', label: 'text', day_of_month: 'smallint', next_due: 'date', origin_amount: 'numeric', origin_currency: 'text' },
       d.recurring.map((x) => own(x, { wallet_id: ref(x.wallet_id), to_wallet_id: ref(x.to_wallet_id) })));
     await insertRows(q, 'budget', { user_id: 'text', category: 'text', amount: 'numeric', currency: 'text' }, d.budgets.map((b) => own(b)));
   });

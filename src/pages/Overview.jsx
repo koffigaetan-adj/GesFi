@@ -12,7 +12,6 @@ import { OperationList } from '../components/lists.jsx';
 export default function Overview({ ctx }) {
   const [report, setReport] = useState(false);
   const { wallets, operations, installments, debts, settings } = ctx.data;
-  const rate = settings.xof_per_eur;
   const main = settings.display_currency;
   const other = main === 'EUR' ? 'XOF' : 'EUR';
   const active = wallets.filter((w) => !w.archived);
@@ -25,13 +24,13 @@ export default function Overview({ ctx }) {
     );
 
   const sum = (list, date) =>
-    list.reduce((s, w) => s + convert(heldBalance(w, operations, date), w.currency, main, rate), 0);
+    list.reduce((s, w) => s + convert(heldBalance(w, operations, date), w.currency, main, settings), 0);
   const total = sum(active);
   const savings = sum(active.filter((w) => w.kind === 'savings' || w.kind === 'tontine'));
 
   const month = today().slice(0, 7);
   const currencyOf = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
-  const inMain = (o) => convert(o.amount, currencyOf[o.wallet_id], main, rate);
+  const inMain = (o) => convert(o.amount, currencyOf[o.wallet_id], main, settings);
   const flow = (kind, key) =>
     operations.filter((o) => o.kind === kind && o.occurred_on.startsWith(key)).reduce((s, o) => s + inMain(o), 0);
   const income = flow('income', month);
@@ -58,7 +57,7 @@ export default function Overview({ ctx }) {
   const debtOf = Object.fromEntries(debts.map((d) => [d.id, d]));
   const open = installments.filter((i) => !i.operation_id);
   const forecast = monthForecast(ctx.data);
-  const owed = active.reduce((s, w) => s + convert(tontineOwed(w, operations), w.currency, main, rate), 0) + open.filter((i) => debtOf[i.debt_id].direction !== 'owed').reduce((s, i) => s + convert(i.amount, debtOf[i.debt_id].currency, main, rate), 0);
+  const owed = active.reduce((s, w) => s + convert(tontineOwed(w, operations), w.currency, main, settings), 0) + open.filter((i) => debtOf[i.debt_id].direction !== 'owed').reduce((s, i) => s + convert(i.amount, debtOf[i.debt_id].currency, main, settings), 0);
   const soon = open.filter((i) => i.due_date <= addDays(today(), 30)).slice(0, 5);
 
   const history = weeklyDates(wallets, operations).map((date) => ({ date, value: sum(active, date) }));
@@ -69,7 +68,7 @@ export default function Overview({ ctx }) {
         <Art page="/" />
         <p>Vous avez aujourd’hui</p>
         <p className="hero-amount num"><Count value={total} currency={main} /></p>
-        <p className="num">soit {format(convert(total, main, other, rate), other)}</p>
+        <p className="num">soit {format(convert(total, main, other, settings), other)}</p>
       </section>
 
       <div className="tiles wide">

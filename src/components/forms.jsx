@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate } from '../lib/money.js';
+import { KINDS, INCOME_CATEGORIES, EXPENSE_CATEGORIES, parseAmount, today, addMonths, format, formatDay, budgetStatus, convert, tontineDate, CURRENCIES, unit } from '../lib/money.js';
 import { Alert, Amount, ConfirmButton, Field, Form, Input, Segmented, Select, Sheet } from './ui.jsx';
 import WalletLogo from './WalletLogo.jsx';
 import MonthPicker from './MonthPicker.jsx';
@@ -20,7 +20,7 @@ export function walletOptions(wallets, keep = []) {
   const visible = wallets.filter((w) => keep.includes(w.id) || (!w.archived && !w.tontine));
   const roots = visible.filter((w) => !w.parent_id || !visible.some((p) => p.id === w.parent_id));
   return roots.flatMap((r) => [
-    [r.id, `${r.name} · ${r.currency === 'XOF' ? 'FCFA' : '€'}`],
+    [r.id, `${r.name} · ${unit(r.currency)}`],
     ...visible.filter((w) => w.parent_id === r.id).map((w) => [w.id, `   ↳ ${w.name} (${r.name})`]),
   ]);
 }
@@ -61,7 +61,7 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
   const accounts = ctx.data.wallets.filter((w) => !w.tontine && !w.archived);
   const target = accounts.find((w) => w.id === f.depositId);
   const share = (parseAmount(f.amount) || 0) * months;
-  const proposed = target && target.currency !== f.currency ? str(Math.round(convert(share, f.currency, target.currency, ctx.data.settings.xof_per_eur) * 100) / 100) : '';
+  const proposed = target && target.currency !== f.currency ? str(Math.round(convert(share, f.currency, target.currency, ctx.data.settings) * 100) / 100) : '';
   // Avec un historique, la devise est figée.
   const locked = !!wallet && (
     ctx.data.operations.some((o) => o.wallet_id === wallet.id || o.to_wallet_id === wallet.id) ||
@@ -133,7 +133,7 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
         <div className="row">
           <Field label="Type"><Select value={f.kind} onChange={up('kind')} options={Object.entries(KINDS)} /></Field>
           <Field label="Devise" hint={locked ? 'Figée : le compte a un historique' : null}>
-            <Select value={f.currency} onChange={up('currency')} disabled={locked} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} />
+            <Select value={f.currency} onChange={up('currency')} disabled={locked} options={CURRENCIES} />
           </Field>
         </div>
         {!isTontine && (
@@ -195,7 +195,7 @@ export function WalletForm({ wallet, parent, kind, onClose, ctx }) {
                   <Select value={f.depositId} onChange={up('depositId')} required options={[['', 'Choisir un compte…'], ...walletOptions(accounts)]} />
                 </Field>
                 {proposed && (
-                  <Field label={`Montant arrivé sur ce compte (${target.currency === 'XOF' ? 'FCFA' : '€'})`}>
+                  <Field label={`Montant arrivé sur ce compte (${unit(target.currency)})`}>
                     <Amount value={f.depositAmount} onChange={up('depositAmount')} placeholder={proposed} />
                   </Field>
                 )}
@@ -260,30 +260,46 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
     kind: operation?.kind || preset?.kind || 'expense',
     wallet_id: operation?.wallet_id || preset?.wallet_id || first,
     to_wallet_id: operation?.to_wallet_id || preset?.to_wallet_id || '',
-    amount: str(operation?.amount ?? preset?.amount),
+    // « amount » = ce qui est saisi ; « debited » = ce qui passe sur le compte, si la devise diffère.
+    amount: str(operation?.origin_amount ?? operation?.amount ?? preset?.amount),
+    money: operation?.origin_currency || '', // vide : la devise du compte
+    debited: operation?.origin_currency ? str(operation.amount) : '',
     to_amount: str(operation?.to_amount ?? preset?.to_amount),
     category: operation?.category || '',
     label: operation?.label || preset?.label || '',
     occurred_on: operation?.occurred_on || today(),
     fee: '',
   }));
-  const up = (key) => (value) => set((s) => ({ ...s, [key]: value, ...(key === 'kind' ? { category: '' } : {}) }));
+  const up = (key) => (value) => set((s) => ({
+    ...s,
+    [key]: value,
+    ...(key === 'kind' ? { category: '' } : {}),
+    // Le montant débité saisi ne vaut plus si la somme, la devise ou le compte change.
+    ...(['amount', 'money', 'wallet_id'].includes(key) ? { debited: '' } : {}),
+  }));
   const from = wallets.find((w) => w.id === f.wallet_id);
   const to = wallets.find((w) => w.id === f.to_wallet_id);
   const transfer = f.kind === 'transfer';
   const [receipt, setReceipt] = useState(null); // photo choisie, envoyée après l'opération
   const cross = transfer && to && from && to.currency !== from.currency;
   const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-  const unit = (w) => (w?.currency === 'XOF' ? 'FCFA' : '€');
+  const money = (!transfer && f.money) || from?.currency;
+  const foreign = !transfer && !!from && money !== from.currency;
+  const converted = () => {
+    const amount = parseAmount(f.amount);
+    return foreign && !Number.isNaN(amount) ? Math.round(convert(amount, money, from.currency, ctx.data.settings) * 100) / 100 : '';
+  };
+  /** La somme qui entre ou sort réellement du compte. */
+  const onAccount = () => (foreign ? parseAmount(f.debited || str(converted())) : parseAmount(f.amount));
   const keep = [operation?.wallet_id, operation?.to_wallet_id];
 
   const budgetHint = () => {
-    const amount = parseAmount(f.amount);
+    const amount = onAccount();
     if (f.kind !== 'expense' || !from || !(amount > 0)) return null;
     const others = { ...ctx.data, operations: ctx.data.operations.filter((o) => o.id !== operation?.id) };
     const budget = budgetStatus(others, f.occurred_on.slice(0, 7)).find((b) => b.category === (f.category || categories[0]));
     if (!budget) return null;
-    const after = budget.spent + convert(amount, from.currency, budget.currency, ctx.data.settings.xof_per_eur);
+    const after = budget.spent + convert(amount, from.currency, budget.currency, ctx.data.settings);
     if (after > budget.amount) return <p className="error" role="status">Avec cette dépense, le budget {budget.category} est dépassé de {format(after - budget.amount, budget.currency)}.</p>;
     return <p className="hint">Budget {budget.category} : il restera {format(budget.amount - after, budget.currency)}.</p>;
   };
@@ -298,7 +314,8 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
 
   const save = () =>
     ctx.act(async () => {
-      const amount = need(f.amount);
+      const typed = need(f.amount);
+      const amount = foreign ? need(f.debited || str(converted()), 'Montant débité invalide.') : typed;
       // Montant reçu : converti au taux des réglages tant qu'il n'est pas saisi à la main.
       const to_amount = !transfer ? null : cross ? need(f.to_amount || str(suggest()), 'Montant reçu invalide.') : amount;
       const payload = {
@@ -306,6 +323,8 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
         fee: !operation && transfer && f.fee ? need(f.fee, 'Frais invalides.') : null,
         amount,
         to_amount,
+        origin_amount: foreign ? typed : null,
+        origin_currency: foreign ? money : null,
         to_wallet_id: transfer ? f.to_wallet_id || null : null,
         category: transfer ? '' : f.category || categories[0],
       };
@@ -332,30 +351,44 @@ export function OperationForm({ operation, preset, onClose, ctx }) {
   function suggest() {
     const amount = parseAmount(f.amount);
     if (!cross || Number.isNaN(amount)) return '';
-    const rate = ctx.data.settings.xof_per_eur;
-    return Math.round((from.currency === 'EUR' ? amount * rate : amount / rate) * 100) / 100;
+    return Math.round(convert(amount, from.currency, to.currency, ctx.data.settings) * 100) / 100;
   }
 
   return (
     <Sheet title={operation ? 'Modifier l’opération' : 'Nouvelle opération'} onClose={onClose}>
       <Form onSubmit={save} submit="Enregistrer">
         <Segmented label="Type" value={f.kind} onChange={up('kind')} options={[['expense', 'Sortie'], ['income', 'Entrée'], ['transfer', 'Virement']]} />
-        <Field label={`Montant (${unit(from)})`}><Amount value={f.amount} onChange={up('amount')} required autoFocus /></Field>
+        {transfer ? (
+          <Field label={`Montant (${unit(from?.currency)})`}><Amount value={f.amount} onChange={up('amount')} required autoFocus /></Field>
+        ) : (
+          <div className="row">
+            <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required autoFocus /></Field>
+            <Field label="Devise"><Select value={money} onChange={up('money')} options={CURRENCIES} /></Field>
+          </div>
+        )}
         <Field label={transfer ? 'Depuis' : f.kind === 'income' ? 'Reçu sur' : 'Payé avec'}>
           <Select value={f.wallet_id} onChange={up('wallet_id')} options={walletOptions(wallets, keep)} />
         </Field>
+        {foreign && (
+          <Field
+            label={`Montant ${f.kind === 'income' ? 'reçu' : 'débité'} sur ce compte (${unit(from.currency)})`}
+            hint="Vide : conversion au taux des réglages. Saisissez le montant exact de votre banque si vous l’avez."
+          >
+            <Amount value={f.debited} onChange={up('debited')} placeholder={str(converted()) || '0,00'} />
+          </Field>
+        )}
         {transfer && (
           <Field label="Vers" hint="Un virement vers un compte épargne compte comme une mise de côté.">
             <Select value={f.to_wallet_id} onChange={up('to_wallet_id')} required options={[['', 'Choisir…'], ...walletOptions(wallets, keep).filter(([v]) => v !== f.wallet_id)]} />
           </Field>
         )}
         {cross && (
-          <Field label={`Montant reçu (${unit(to)})`} hint="Frais et taux réel compris. Vide : conversion au taux des réglages.">
+          <Field label={`Montant reçu (${unit(to.currency)})`} hint="Frais et taux réel compris. Vide : conversion au taux des réglages.">
             <Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggest()) || '0,00'} />
           </Field>
         )}
         {transfer && !operation && (
-          <Field label={`Frais d’envoi ou de retrait (${unit(from)}, facultatif)`} hint="Retirés en plus du compte de départ.">
+          <Field label={`Frais d’envoi ou de retrait (${unit(from?.currency)}, facultatif)`} hint="Retirés en plus du compte de départ.">
             <Amount value={f.fee} onChange={up('fee')} />
           </Field>
         )}
@@ -407,7 +440,7 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
   // Somme passée par le compte, convertie s'il est dans l'autre devise.
   const total = plan.reduce((s, p) => s + p.amount, 0);
   const foreign = account && account.currency !== f.currency;
-  const proposed = foreign && total ? str(Math.round(convert(total, f.currency, account.currency, ctx.data.settings.xof_per_eur) * 100) / 100) : '';
+  const proposed = foreign && total ? str(Math.round(convert(total, f.currency, account.currency, ctx.data.settings) * 100) / 100) : '';
 
   const save = () =>
     ctx.act(async () => {
@@ -430,7 +463,7 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
             <Segmented label="Saisie du montant" value={f.mode} onChange={up('mode')} options={[['total', 'Montant total'], ['each', 'Par échéance']]} />
             <div className="row">
               <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
-              <Field label="Devise"><Select value={f.currency} onChange={up('currency')} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+              <Field label="Devise"><Select value={f.currency} onChange={up('currency')} options={CURRENCIES} /></Field>
             </div>
             <div className="row">
               <Field label="Nombre d’échéances"><Input type="number" min="1" max="120" value={f.count} onChange={up('count')} required /></Field>
@@ -470,7 +503,7 @@ export function DebtForm({ debt, direction = 'owe', onClose, ctx }) {
             {account && (
               <div className="row">
                 {foreign && (
-                  <Field label={`Montant sur ce compte (${account.currency === 'XOF' ? 'FCFA' : '€'})`}>
+                  <Field label={`Montant sur ce compte (${unit(account.currency)})`}>
                     <Amount value={f.moved} onChange={up('moved')} placeholder={proposed} />
                   </Field>
                 )}
@@ -524,7 +557,7 @@ export function PayForm({ installment, debt, onClose, ctx }) {
   const cross = wallet && wallet.currency !== debt.currency;
   const n = parseAmount(settled);
   const suggestion = cross && !Number.isNaN(n)
-    ? Math.round((debt.currency === 'EUR' ? n * settings.xof_per_eur : n / settings.xof_per_eur) * 100) / 100
+    ? Math.round(convert(n, debt.currency, wallet.currency, settings) * 100) / 100
     : '';
 
   const pay = () =>
@@ -546,11 +579,11 @@ export function PayForm({ installment, debt, onClose, ctx }) {
       ) : (
         <Form onSubmit={pay} submit={debt.direction === 'owed' ? 'Confirmer la réception' : 'Confirmer le paiement'}>
           <Field label={debt.direction === 'owed' ? 'Reçu sur quel compte ?' : 'Depuis quel compte ?'}><Select value={walletId} onChange={setWallet} options={options} /></Field>
-          <Field label={`Montant réglé (${debt.currency === 'XOF' ? 'FCFA' : '€'})`} hint="Moins que l’échéance : le reste reste à payer.">
+          <Field label={`Montant réglé (${unit(debt.currency)})`} hint="Moins que l’échéance : le reste reste à payer.">
             <Amount value={settled} onChange={setSettled} required />
           </Field>
           {cross && (
-            <Field label={`Montant sur ce compte (${wallet.currency === 'XOF' ? 'FCFA' : '€'})`}>
+            <Field label={`Montant sur ce compte (${unit(wallet.currency)})`}>
               <Amount value={debited} onChange={setDebited} placeholder={str(suggestion)} />
             </Field>
           )}

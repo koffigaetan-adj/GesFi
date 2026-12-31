@@ -2,18 +2,25 @@ export const KINDS = { current: 'Courant', savings: 'Épargne', cash: 'Espèces'
 export const INCOME_CATEGORIES = ['Salaire', 'Prime', 'Remboursement', 'Vente', 'Aide reçue', 'Emprunt', 'Autre'];
 export const EXPENSE_CATEGORIES = ['Loyer', 'Courses', 'Transport', 'Factures', 'Abonnements', 'Famille', 'Santé', 'Loisirs', 'Achats', 'Frais bancaires', 'Prêt', 'Autre'];
 
+// Ordre d'affichage des devises : euro, franc CFA, dollar.
+export const CURRENCIES = [['EUR', 'Euro (€)'], ['XOF', 'Franc CFA'], ['USD', 'Dollar américain ($)']];
+export const unit = (currency) => ({ XOF: 'FCFA', USD: '$' })[currency] || '€';
+
 export function format(amount, currency = 'EUR', { sign = false } = {}) {
   return new Intl.NumberFormat('fr-FR', {
     style: 'currency',
     currency,
+    currencyDisplay: currency === 'USD' ? 'narrowSymbol' : 'symbol',
     maximumFractionDigits: currency === 'XOF' ? 0 : 2,
     signDisplay: sign ? 'exceptZero' : 'auto',
   }).format(amount || 0);
 }
 
-export function convert(amount, from, to, rate) {
+/** Conversion en passant par l'euro, aux taux des réglages. */
+export function convert(amount, from, to, settings) {
   if (from === to) return amount;
-  return from === 'EUR' ? amount * rate : amount / rate;
+  const perEuro = { EUR: 1, XOF: settings.xof_per_eur, USD: settings.usd_per_eur };
+  return (amount / perEuro[from]) * perEuro[to];
 }
 
 /** « 1 234,56 » → 1234.56 ; NaN si illisible. */
@@ -128,7 +135,7 @@ export function budgetStatus({ budgets, operations, wallets, settings }, month =
   return budgets.map((b) => {
     const spent = operations
       .filter((o) => o.kind === 'expense' && o.category === b.category && o.occurred_on.startsWith(month))
-      .reduce((s, o) => s + convert(o.amount, currencyOf[o.wallet_id], b.currency, settings.xof_per_eur), 0);
+      .reduce((s, o) => s + convert(o.amount, currencyOf[o.wallet_id], b.currency, settings), 0);
     const ratio = spent / b.amount;
     // Alerte avant le dépassement : à partir de 80 %.
     return { ...b, spent, ratio, level: ratio > 1 ? 'over' : ratio >= 0.8 ? 'near' : 'ok' };
@@ -196,7 +203,7 @@ export function goalPlan(wallet, balance, now = today()) {
 export function monthForecast(data, now = today()) {
   const { wallets, operations, debts, installments, recurring, settings } = data;
   const main = settings.display_currency;
-  const inMain = (n, currency) => convert(n, currency, main, settings.xof_per_eur);
+  const inMain = (n, currency) => convert(n, currency, main, settings);
   const end = addDays(addMonths(`${now.slice(0, 7)}-01`, 1), -1);
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
   const spendable = (w) => w && !w.archived && !['savings', 'tontine'].includes(w.kind);
@@ -206,8 +213,10 @@ export function monthForecast(data, now = today()) {
   for (const r of recurring.filter((x) => x.next_due <= end)) {
     const from = byId[r.wallet_id];
     const to = byId[r.to_wallet_id];
-    if (r.kind === 'income' && spendable(from)) lines.income += inMain(r.amount, from.currency);
-    if (r.kind === 'expense' && spendable(from)) lines.expenses += inMain(r.amount, from.currency);
+    // Prévu dans une autre devise : on convertit la somme d'origine au taux du jour.
+    const planned = () => inMain(r.origin_amount ?? r.amount, r.origin_currency ?? from.currency);
+    if (r.kind === 'income' && spendable(from)) lines.income += planned();
+    if (r.kind === 'expense' && spendable(from)) lines.expenses += planned();
     // Mettre de côté retire de l'argent disponible ; les tontines sont comptées à part.
     if (r.kind === 'transfer' && spendable(from) && to?.kind === 'savings') lines.expenses += inMain(r.amount, from.currency);
     if (r.kind === 'transfer' && !spendable(from) && from?.kind === 'savings' && spendable(to)) lines.income += inMain(r.to_amount, to.currency);

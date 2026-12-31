@@ -185,3 +185,18 @@ alter table operation add column if not exists parent_id uuid references operati
 
 -- Ordre d'affichage des comptes, choisi dans les Réglages. Les nouveaux comptes se placent à la fin.
 alter table wallet add column if not exists position integer not null default 1000000;
+
+-- Dollar américain : accepté partout, avec son taux (variable) et la somme d’origine d’une dépense.
+alter table user_settings add column if not exists usd_per_eur numeric(12,4) not null default 1.07 check (usd_per_eur > 0);
+alter table user_settings drop constraint if exists user_settings_display_currency_check;
+alter table user_settings add constraint user_settings_display_currency_check check (display_currency in ('EUR','XOF','USD'));
+alter table wallet drop constraint if exists wallet_currency_check;
+alter table wallet add constraint wallet_currency_check check (currency in ('EUR','XOF','USD'));
+alter table debt drop constraint if exists debt_currency_check;
+alter table debt add constraint debt_currency_check check (currency in ('EUR','XOF','USD'));
+alter table budget drop constraint if exists budget_currency_check;
+alter table budget add constraint budget_currency_check check (currency in ('EUR','XOF','USD'));
+alter table operation add column if not exists origin_amount numeric(16,2) check (origin_amount > 0);
+alter table operation add column if not exists origin_currency text check (origin_currency in ('EUR','XOF','USD'));
+alter table recurring add column if not exists origin_amount numeric(16,2) check (origin_amount > 0);
+alter table recurring add column if not exists origin_currency text check (origin_currency in ('EUR','XOF','USD'));

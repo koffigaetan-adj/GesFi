@@ -28,7 +28,7 @@ export function OperationList({ operations, wallets, walletId, onSelect }) {
               <span className={`badge ${received ? 'income' : op.kind}`}><Icon size={17} /></span>
               <span className="grow">
                 <strong>{op.label || (op.kind === 'transfer' ? 'Virement' : op.category)}</strong>
-                <small>{formatDay(op.occurred_on)} · {received ? `Déposé sur ${to?.name}` : `${from?.name}${to ? ` → ${to.name}` : ''}`}</small>
+                <small>{formatDay(op.occurred_on)} · {received ? `Déposé sur ${to?.name}` : `${from?.name}${to ? ` → ${to.name}` : ''}`}{op.origin_currency ? ` · ${format(op.origin_amount, op.origin_currency)}` : ''}</small>
               </span>
               <span className={`num ${neutral ? '' : signed > 0 ? 'pos' : 'neg'}`}>
                 {format(neutral ? Math.abs(signed) : signed, currency, { sign: !neutral })}

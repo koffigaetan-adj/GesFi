@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Pencil, Plus } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today } from '../lib/money.js';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, budgetStatus, format, formatDay, nextMonthly, parseAmount, today, convert, CURRENCIES } from '../lib/money.js';
 import { Amount, ConfirmButton, Empty, Field, Form, Input, Segmented, Select, Sheet } from '../components/ui.jsx';
 import { walletOptions } from '../components/forms.jsx';
 
@@ -43,7 +43,7 @@ export default function Planned({ ctx }) {
                   <span className="grow">
                     <strong>{r.label || (r.kind === 'transfer' ? 'Virement' : r.category)}</strong>
                     <small>
-                      <span className={`num ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.amount, byId[r.wallet_id]?.currency)}</span>
+                      <span className={`num ${r.kind === 'income' ? 'pos' : r.kind === 'expense' ? 'neg' : ''}`}>{format(r.origin_amount ?? r.amount, r.origin_currency ?? byId[r.wallet_id]?.currency)}</span>
                       {' · '}{byId[r.wallet_id]?.name}
                     </small>
                     <small className={late ? 'late' : ''}>{done ? 'Prochain : ' : late ? 'En retard · prévu le ' : 'Prévu le '}{formatDay(r.next_due, { day: 'numeric', month: 'long' })}</small>
@@ -97,7 +97,8 @@ function RecurringForm({ item, ctx, onClose }) {
     kind: item?.kind || 'expense',
     wallet_id: item?.wallet_id || options[0]?.[0] || '',
     to_wallet_id: item?.to_wallet_id || '',
-    amount: str(item?.amount),
+    amount: str(item?.origin_amount ?? item?.amount),
+    money: item?.origin_currency || '', // vide : la devise du compte
     to_amount: str(item?.to_amount),
     category: item?.category || '',
     label: item?.label || '',
@@ -110,19 +111,25 @@ function RecurringForm({ item, ctx, onClose }) {
   const cross = transfer && from && to && from.currency !== to.currency;
   const categories = f.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const typed = parseAmount(f.amount);
+  const money = (!transfer && f.money) || from?.currency;
+  const foreign = !transfer && !!from && money !== from.currency;
+  const onAccount = (n) => Math.round(convert(n, money, from.currency, settings) * 100) / 100;
   const suggestion = cross && typed > 0
-    ? Math.round((from.currency === 'EUR' ? typed * settings.xof_per_eur : typed / settings.xof_per_eur) * 100) / 100
+    ? Math.round(convert(typed, from.currency, to.currency, settings) * 100) / 100
     : '';
 
   const save = () =>
     ctx.act(() => {
-      const amount = need(f.amount);
+      const entered = need(f.amount);
+      const amount = foreign ? onAccount(entered) : entered;
       const day = Number(f.day);
       const payload = {
         kind: f.kind,
         wallet_id: f.wallet_id,
         to_wallet_id: transfer ? f.to_wallet_id : null,
         amount,
+        origin_amount: foreign ? entered : null,
+        origin_currency: foreign ? money : null,
         to_amount: transfer ? (cross ? need(f.to_amount || str(suggestion)) : amount) : null,
         category: transfer ? '' : f.category || categories[0],
         label: f.label,
@@ -142,8 +149,12 @@ function RecurringForm({ item, ctx, onClose }) {
           <Field label="Libellé"><Input value={f.label} onChange={up('label')} maxLength={120} placeholder="Loyer, salaire…" required /></Field>
           <div className="row">
             <Field label="Montant"><Amount value={f.amount} onChange={up('amount')} required /></Field>
-            <Field label="Jour du mois"><Select value={f.day} onChange={up('day')} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} /></Field>
+            {!transfer && <Field label="Devise"><Select value={money} onChange={up('money')} options={CURRENCIES} /></Field>}
           </div>
+          {foreign && typed > 0 && (
+            <p className="hint">Environ {format(onAccount(typed), from.currency)} sur ce compte. La conversion est refaite au taux des réglages quand vous validez.</p>
+          )}
+          <Field label="Jour du mois"><Select value={f.day} onChange={up('day')} options={Array.from({ length: 31 }, (_, i) => [String(i + 1), `Le ${i === 0 ? '1er' : i + 1}`])} /></Field>
           <Field label={transfer ? 'Depuis' : 'Compte'}><Select value={f.wallet_id} onChange={up('wallet_id')} options={options} /></Field>
           {transfer && <Field label="Vers"><Select value={f.to_wallet_id} onChange={up('to_wallet_id')} required options={[['', 'Choisir…'], ...options.filter(([v]) => v !== f.wallet_id)]} /></Field>}
           {cross && <Field label="Montant reçu"><Amount value={f.to_amount} onChange={up('to_amount')} placeholder={str(suggestion)} /></Field>}
@@ -173,7 +184,7 @@ function BudgetForm({ item, currency, ctx, onClose }) {
         {!item && <Field label="Catégorie"><Select value={category} onChange={setCategory} options={EXPENSE_CATEGORIES.map((c) => [c, c])} /></Field>}
         <div className="row">
           <Field label="Plafond par mois"><Amount value={amount} onChange={setAmount} required /></Field>
-          <Field label="Devise"><Select value={unit} onChange={setUnit} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
+          <Field label="Devise"><Select value={unit} onChange={setUnit} options={CURRENCIES} /></Field>
         </div>
       </Form>
       {item && (

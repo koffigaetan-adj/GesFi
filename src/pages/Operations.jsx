@@ -30,7 +30,7 @@ export default function Operations({ ctx }) {
   const total = (k) =>
     list
       .filter((o) => o.kind === k)
-      .reduce((s, o) => s + convert(o.amount, byId[o.wallet_id].currency, settings.display_currency, settings.xof_per_eur), 0);
+      .reduce((s, o) => s + convert(o.amount, byId[o.wallet_id].currency, settings.display_currency, settings), 0);
 
 
   return (
