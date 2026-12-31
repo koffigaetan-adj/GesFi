@@ -17,9 +17,22 @@ export function convert(amount, from, to, rate) {
 }
 
 /** « 1 234,56 » → 1234.56 ; NaN si illisible. */
+/** Ne garde d'une saisie que des chiffres, une virgule et, si permis, un signe moins. */
+export function cleanAmount(text, { signed = false, decimals = 2 } = {}) {
+  let s = String(text).replace(/[^\d.,-]/g, '');
+  const sign = signed && s.includes('-') ? '-' : '';
+  s = s.replace(/-/g, '');
+  const marks = s.match(/[.,]/g) || [];
+  if (!marks.length) return sign + s;
+  // « 1.234,56 » collé : le dernier signe est la virgule. Deux fois le même signe : on garde le premier.
+  const at = new Set(marks).size > 1 ? Math.max(s.lastIndexOf(','), s.lastIndexOf('.')) : s.search(/[.,]/);
+  const whole = s.slice(0, at).replace(/[.,]/g, '') || '0';
+  return sign + whole + s[at] + s.slice(at + 1).replace(/[.,]/g, '').slice(0, decimals);
+}
+
 export function parseAmount(text) {
   const clean = String(text).replace(/\s/g, '').replace(',', '.');
-  return /^-?\d+(\.\d+)?$/.test(clean) ? Math.round(Number(clean) * 100) / 100 : NaN;
+  return /^-?\d+(\.\d*)?$/.test(clean) ? Math.round(Number(clean) * 100) / 100 : NaN;
 }
 
 export const today = () => new Date().toLocaleDateString('sv-SE');

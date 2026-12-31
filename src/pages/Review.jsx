@@ -65,7 +65,7 @@ export default function Review({ ctx }) {
       {checks.length > 0 && (
         <section className="card">
           <h2>Historique</h2>
-          <table>
+          <table className="history">
             <thead><tr><th>Date</th><th>Compte</th><th>Solde</th><th>Écart</th></tr></thead>
             <tbody>
               {checks.slice(0, 60).map((c) => (

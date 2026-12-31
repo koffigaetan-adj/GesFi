@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Eye, EyeOff, TriangleAlert, X } from 'lucide-react';
-import { format } from '../lib/money.js';
+import { cleanAmount, format } from '../lib/money.js';
 
 /** Panneau modal basé sur <dialog> (focus piégé et touche Échap gérés par le navigateur). */
 export function Sheet({ title, onClose, children }) {
@@ -70,7 +70,11 @@ export function Field({ label, hint, children }) {
 }
 
 export function Input({ value, onChange, ...props }) {
-  return <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />;
+  // Les champs « nombre » acceptent sinon « e », « + », « - » ou une virgule.
+  const whole = props.type === 'number'
+    ? { inputMode: 'numeric', onKeyDown: (e) => ['e', 'E', '+', '-', '.', ','].includes(e.key) && e.preventDefault() }
+    : {};
+  return <input value={value} onChange={(e) => onChange(e.target.value)} {...whole} {...props} />;
 }
 
 /** Champ mot de passe avec un œil pour afficher ce qu'on tape. */
@@ -91,18 +95,28 @@ export function PasswordField({ label, hint, value, onChange, ...props }) {
   );
 }
 
-export function Amount({ value, onChange, signed, ...props }) {
-  return (
+/** Montant : chiffres et virgule seulement, avec le clavier numérique sur téléphone. */
+export function Amount({ value, onChange, signed, decimals = 2, ...props }) {
+  const input = (
     <input
       className="num"
-      // Le clavier « decimal » d'iPhone n'a pas de signe moins.
-      inputMode={signed ? 'text' : 'decimal'}
-      pattern={signed ? '-?[0-9 ]+([.,][0-9]{1,2})?' : '[0-9 ]+([.,][0-9]{1,2})?'}
+      inputMode="decimal"
+      autoComplete="off"
       placeholder="0,00"
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => onChange(cleanAmount(e.target.value, { signed, decimals }))}
       {...props}
     />
+  );
+  if (!signed) return input;
+  // Le clavier numérique d'un téléphone n'a pas de signe moins : un bouton le pose. Placé après le champ,
+  // pour que toucher l'intitulé donne la main au champ et non au bouton.
+  const text = String(value);
+  return (
+    <span className="signed">
+      {input}
+      <button type="button" aria-label="Montant négatif" aria-pressed={text.startsWith('-')} onClick={() => onChange(text.startsWith('-') ? text.slice(1) : `-${text}`)}>+/−</button>
+    </span>
   );
 }
 

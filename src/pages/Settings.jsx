@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api.js';
 import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
-import { checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
+import { checkSchedule, download, formatDay } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
 import ManageWallets from '../components/ManageWallets.jsx';
 import ProfileSettings from '../components/ProfileSettings.jsx';
@@ -33,7 +33,7 @@ export default function Settings({ ctx }) {
 
   const save = () =>
     ctx.act(async () => {
-      const xof_per_eur = parseAmount(rate);
+      const xof_per_eur = Math.round(Number(rate.replace(',', '.')) * 1000) / 1000;
       if (!(xof_per_eur > 0)) throw new Error('Taux invalide.');
       await api('PUT', '/settings', { ...settings, xof_per_eur, display_currency: currency });
     });
@@ -49,7 +49,7 @@ export default function Settings({ ctx }) {
         </div>
         <Form onSubmit={save} submit="Enregistrer">
           <Field label="Devise des totaux"><Select value={currency} onChange={setCurrency} options={[['EUR', 'Euro (€)'], ['XOF', 'Franc CFA']]} /></Field>
-          <Field label="1 € en francs CFA" hint="Parité fixe : 655,957. À modifier seulement pour appliquer un autre taux."><Amount value={rate} onChange={setRate} inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" /></Field>
+          <Field label="1 € en francs CFA" hint="Parité fixe : 655,957. À modifier seulement pour appliquer un autre taux."><Amount value={rate} onChange={setRate} decimals={3} /></Field>
         </Form>
         <a className="link" href="https://www.google.com/search?q=1+euro+en+franc+CFA" target="_blank" rel="noreferrer">Vérifier le taux sur Google</a>
       </section>
