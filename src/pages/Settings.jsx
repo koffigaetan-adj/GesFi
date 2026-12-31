@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api.js';
 import { authClient, must } from '../lib/auth.js';
 import { applyTheme, getTheme } from '../lib/theme.js';
-import { WEEKDAYS, checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
+import { checkSchedule, download, formatDay, parseAmount } from '../lib/money.js';
 import ReportSheet from '../components/ReportSheet.jsx';
 import ManageWallets from '../components/ManageWallets.jsx';
 import ProfileSettings from '../components/ProfileSettings.jsx';
@@ -64,8 +64,8 @@ export default function Settings({ ctx }) {
           <Segmented label="Rythme" value={frequency} onChange={changeFrequency} options={[['weekly', 'Chaque semaine'], ['monthly', 'Chaque mois'], ['off', 'Aucun']]} />
           {frequency !== 'off' && (
             <div className="field">
-              <span>{frequency === 'weekly' ? `Quel jour ? Chaque ${WEEKDAYS[Number(day) - 1].toLowerCase()}` : `Quel jour du mois ? Le ${day === '1' ? '1er' : day}`}</span>
-              <DayPicker frequency={frequency} value={Number(day)} onChange={(d) => setDay(String(d))} />
+              <span>{frequency === 'weekly' ? 'Quel jour ?' : 'Quel jour du mois ?'}</span>
+              <DayPicker key={frequency} frequency={frequency} value={Number(day)} onChange={(d) => setDay(String(d))} />
               {frequency === 'monthly' && <small>Dans un mois plus court, ce sera le dernier jour.</small>}
             </div>
           )}

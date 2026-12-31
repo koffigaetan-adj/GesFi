@@ -530,15 +530,12 @@ input[type='file']:not(.sr-only) { max-width: 100%; }
 .month-grid button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 800; }
 .month-grid button:disabled { opacity: .35; cursor: default; }
 
-/* Calendrier des jours de rappel */
-.day-picker { max-width: 340px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
-.day-picker .month-year strong::first-letter { text-transform: uppercase; }
-.day-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
-.day-grid span { font-size: .76rem; color: var(--muted); padding: 2px 0; }
-.day-grid button { aspect-ratio: 1; min-width: 0; padding: 0; background: none; color: inherit; font: inherit; font-size: .9rem; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
-.day-grid button:hover { background: var(--soft); }
-.day-grid button[data-today='true'] { border-color: var(--accent); }
-.day-grid button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); font-weight: 800; }
+/* Cases des jours de rappel : 7 par ligne */
+.day-picker { max-width: 340px; margin-top: 6px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.day-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.day-grid button { aspect-ratio: 1; min-width: 0; padding: 0; background: var(--soft); color: inherit; font: inherit; font-size: .86rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.day-grid button:hover { border-color: var(--accent); }
+.day-grid button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 800; }
 
 /* Flèches de rangement des comptes */
 .moves { display: flex; flex-direction: column; flex: none; }

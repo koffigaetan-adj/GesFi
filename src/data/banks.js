@@ -51,6 +51,11 @@ export const BANK_GROUPS = [
     ],
   },
   {
+    label: 'Paiement en ligne',
+    currency: 'EUR',
+    banks: [bank('paypal', 'PayPal', 'paypal')],
+  },
+  {
     // Sans logo : pour les espèces et les banques absentes de la liste.
     label: 'Sans banque',
     banks: [bank('especes', 'Espèces'), bank('autre', 'Autre')],
