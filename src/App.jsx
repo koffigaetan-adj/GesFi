@@ -17,6 +17,7 @@ import Logo from './components/Logo.jsx';
 import { TontineMoney } from './components/Tontine.jsx';
 import { UserBadge } from './components/Avatar.jsx';
 import { flush, queued } from './lib/offline.js';
+import { flushNotes } from './lib/noteDrafts.js';
 import Art from './components/Art.jsx';
 import { Segmented } from './components/ui.jsx';
 import BurgerMenu from './components/BurgerMenu.jsx';
@@ -96,12 +97,14 @@ function Shell({ user, path, go }) {
   // Envoie les opérations saisies sans réseau, dès l'ouverture et au retour de la connexion.
   useEffect(() => {
     const count = () => setWaiting(queued(user.id).length);
-    const send = () =>
-      flush(user.id).then(({ sent, refused }) => {
+    const send = () => {
+      flushNotes(user.id).then((sent) => sent && load());
+      return flush(user.id).then(({ sent, refused }) => {
         count();
         if (sent || refused) setToast(refused ? `${refused} opération(s) refusée(s), ${sent} envoyée(s)` : `${sent} opération(s) envoyée(s)`);
         if (sent) load();
       });
+    };
     send();
     addEventListener('online', send);
     addEventListener('gesfi-queue', count);

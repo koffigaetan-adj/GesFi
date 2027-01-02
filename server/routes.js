@@ -415,12 +415,15 @@ data.delete('/operations/:id', async (c) => {
 });
 
 // ───────── Opérations qui se répètent ─────────
-const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ next_due: day, freq: z.enum(['week', 'month', 'year']).default('month') });
+const recurringSchema = operationSchema.omit({ occurred_on: true }).extend({ next_due: day, freq: z.enum(['week', 'month', 'year']).default('month'),
+  // Jour voulu : « le 31 » reste le 31 même si la prochaine date tombe un 28.
+  day_of_month: z.number().int().min(1).max(31).optional(),
+});
 
 async function recurringValues(q, uid, r) {
   // Mêmes contrôles qu'une opération (propriété des comptes, devises).
   const [kind, wallet, to, amount, toAmount, category, label, , originAmount, originCurrency] = await operationValues(q, uid, { ...r, occurred_on: r.next_due });
-  return [kind, wallet, to, amount, toAmount, category, label, Number(r.next_due.slice(8)), r.next_due, originAmount, originCurrency, r.freq];
+  return [kind, wallet, to, amount, toAmount, category, label, r.day_of_month ?? Number(r.next_due.slice(8)), r.next_due, originAmount, originCurrency, r.freq];
 }
 
 /** La fois d'après, selon le rythme. */
@@ -665,13 +668,18 @@ data.post('/installments/:id/unpay', async (c) => {
 });
 
 // ───────── Notes ─────────
-const noteSchema = z
-  .object({ title: text(), body: text(10000), pinned: z.boolean().default(false) })
-  .refine((n) => n.title || n.body);
+const noteShape = z.object({ title: text(), body: text(10000), pinned: z.boolean().default(false) });
+const noteSchema = noteShape.refine((n) => n.title || n.body);
 
 data.post('/notes', async (c) => {
-  const n = await body(c, noteSchema);
-  await query('insert into note (user_id, title, body, pinned) values ($1,$2,$3,$4)', [c.get('uid'), n.title, n.body, n.pinned]);
+  const n = await body(c, noteShape.extend({ id: id.optional() }).refine((v) => v.title || v.body));
+  // Même identifiant reçu deux fois : la note est mise à jour, et seulement si elle est à cette personne.
+  await query(
+    `insert into note (id, user_id, title, body, pinned) values (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5)
+     on conflict (id) do update set title = excluded.title, body = excluded.body, pinned = excluded.pinned, updated_at = now()
+     where note.user_id = excluded.user_id`,
+    [n.id ?? null, c.get('uid'), n.title, n.body, n.pinned],
+  );
   return c.json({ ok: true }, 201);
 });
 

@@ -10,10 +10,12 @@ export function useHidden(userId) {
       return [];
     }
   });
-  const toggle = (id) => {
-    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+  const save = (next) => {
     localStorage.setItem(key, JSON.stringify(next));
     setIds(next);
   };
-  return { isHidden: (id) => ids.includes(id), toggle };
+  const toggle = (id) => save(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  /** Masque ou affiche plusieurs comptes d'un coup. */
+  const setMany = (list, hide) => save([...ids.filter((x) => !list.includes(x)), ...(hide ? list : [])]);
+  return { isHidden: (id) => ids.includes(id), toggle, setMany };
 }

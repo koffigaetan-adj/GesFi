@@ -3,12 +3,15 @@ import { api } from '../lib/api.js';
 import { balanceAt, checkSchedule, format, formatDay, parseAmount, today } from '../lib/money.js';
 import { Amount, Empty, Field, Form, Input } from '../components/ui.jsx';
 import { walletOptions } from '../components/forms.jsx';
+import Blur from '../components/Blur.jsx';
+import { useHidden } from '../lib/hidden.js';
 
 export default function Review({ ctx }) {
   const { wallets, operations, checks, settings } = ctx.data;
   const schedule = checkSchedule(settings);
   const [date, setDate] = useState(today());
   const [values, setValues] = useState({});
+  const { isHidden } = useHidden(ctx.user.id);
   // Une tontine n’a pas de solde à relever chez une banque.
   const ordered = walletOptions(wallets).map(([id]) => wallets.find((w) => w.id === id)).filter((w) => w.kind !== 'tontine');
   const byId = Object.fromEntries(wallets.map((w) => [w.id, w]));
@@ -47,13 +50,13 @@ export default function Review({ ctx }) {
               <div className={`review ${w.parent_id ? 'child' : ''}`} key={w.id}>
                 <div className="grow">
                   <strong>{w.name}</strong>
-                  <small>Calculé : <span className="num">{format(computed, w.currency)}</span></small>
+                  <small>Calculé : <Blur on={isHidden(w.id)}><span className="num">{format(computed, w.currency)}</span></Blur></small>
                   <small>{last ? `Dernier pointage : ${formatDay(last.checked_on)}` : 'Jamais pointé'}</small>
                 </div>
                 <div>
                   <Amount aria-label={`Solde réel de ${w.name}`} signed value={values[w.id] ?? ''} onChange={(v) => setValues((s) => ({ ...s, [w.id]: v }))} placeholder="Solde réel" />
                   {gap !== null && (
-                    <small className={gap === 0 ? 'pos' : 'neg'}>{gap === 0 ? 'Juste' : `Écart ${format(gap, w.currency, { sign: true })}`}</small>
+                    <small className={gap === 0 ? 'pos' : 'neg'}>{gap === 0 ? 'Juste' : <>Écart <Blur on={isHidden(w.id)}>{format(gap, w.currency, { sign: true })}</Blur></>}</small>
                   )}
                 </div>
               </div>
@@ -72,8 +75,8 @@ export default function Review({ ctx }) {
                 <tr key={c.id}>
                   <td>{formatDay(c.checked_on, { day: 'numeric', month: 'short' })}</td>
                   <td>{byId[c.wallet_id]?.name}</td>
-                  <td className="num">{format(c.balance, byId[c.wallet_id]?.currency)}</td>
-                  <td className="num">{format(c.gap, byId[c.wallet_id]?.currency, { sign: true })}</td>
+                  <td className="num"><Blur on={isHidden(c.wallet_id)}>{format(c.balance, byId[c.wallet_id]?.currency)}</Blur></td>
+                  <td className="num"><Blur on={isHidden(c.wallet_id)}>{format(c.gap, byId[c.wallet_id]?.currency, { sign: true })}</Blur></td>
                 </tr>
               ))}
             </tbody>

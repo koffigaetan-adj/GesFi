@@ -2,14 +2,17 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Circle, CircleCheck, Copy, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { ConfirmButton, Empty } from '../components/ui.jsx';
-import NoteEditor, { withKeys } from '../components/NoteEditor.jsx';
+import NoteEditor from '../components/NoteEditor.jsx';
+import { drafts, dropDraft, flushNotes, keepDraft, sendNote } from '../lib/noteDrafts.js';
 import { asText, numbers, parseNote, writeNote } from '../lib/noteLines.js';
 import { plain, toRuns } from '../lib/richText.js';
 
 const written = (stamp) => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(stamp));
 
 export default function Notes({ ctx }) {
-  const { notes } = ctx.data;
+  // Les notes pas encore envoyées remplacent ou complètent celles du serveur.
+  const waiting = drafts(ctx.user.id).map((d) => ({ ...d.payload, id: d.id, isNew: d.isNew, waiting: true, updated_at: d.updated_at }));
+  const notes = [...waiting, ...ctx.data.notes.filter((n) => !waiting.some((w) => w.id === n.id))];
   const [dialog, setDialog] = useState(null);
   const [search, setSearch] = useState('');
   const wanted = search.trim().toLocaleLowerCase('fr');
@@ -37,7 +40,7 @@ export default function Notes({ ctx }) {
               <button type="button" className="card note" onClick={() => setDialog({ note: n })}>
                 {(n.title || n.pinned) && <strong>{n.pinned && <Pin size={15} aria-label="Épinglée" />}{n.title}</strong>}
                 {n.body && <Preview body={n.body} />}
-                <small>{written(n.updated_at)}</small>
+                <small>{written(n.updated_at)}{n.waiting && ' · en attente d’envoi'}</small>
               </button>
             </li>
           ))}
@@ -71,16 +74,19 @@ function Preview({ body }) {
 
 function NotePage({ note, ctx, onClose }) {
   const [title, setTitle] = useState(note?.title || '');
-  const [lines, setLines] = useState(() => withKeys(parseNote(note?.body || '')));
+  const [lines, setLines] = useState(() => parseNote(note?.body || ''));
   const [pinned, setPinned] = useState(note?.pinned || false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const text = writeNote(lines);
   const changed = title !== (note?.title || '') || text !== (note?.body || '').replace(/\s+$/, '') || pinned !== (note?.pinned || false);
   const empty = !title.trim() && !parseNote(text).some((l) => plain(l.text).trim());
-  const send = () => {
-    const payload = { title, body: text, pinned };
-    return note ? api('PUT', `/notes/${note.id}`, payload) : api('POST', '/notes', payload);
+  const [id] = useState(() => note?.id ?? crypto.randomUUID());
+  const isNew = !note || !!note.isNew;
+  const draft = () => ({ id, isNew, payload: { title, body: text, pinned }, updated_at: new Date().toISOString() });
+  const send = async () => {
+    await sendNote(draft());
+    dropDraft(ctx.user.id, id);
   };
 
   // Quitter la note l'enregistre, que ce soit par « Notes » ou par le menu de l'application.
@@ -88,7 +94,9 @@ function NotePage({ note, ctx, onClose }) {
   const leave = useRef(null);
   leave.current = () => {
     if (done.current || !changed || empty || text.length > 10000) return;
-    send().then(ctx.reload, ctx.fail);
+    // Gardée d'abord, envoyée ensuite : sans réseau, rien n'est perdu.
+    keepDraft(ctx.user.id, draft());
+    flushNotes(ctx.user.id).then((sent) => (sent ? ctx.reload() : ctx.notify('Note gardée sur cet appareil : envoi au retour du réseau')));
   };
   useEffect(() => () => leave.current(), []);
   // Fermer l'onglet ou recharger : le navigateur demande confirmation.
@@ -133,7 +141,13 @@ function NotePage({ note, ctx, onClose }) {
           {pinned ? <PinOff size={19} /> : <Pin size={19} />}
         </button>
         {note && (
-          <ConfirmButton className="icon-btn danger" aria-label="Supprimer la note" title="Supprimer" onConfirm={() => { done.current = true; ctx.act(() => api('DELETE', `/notes/${note.id}`), onClose).catch(ctx.fail); }}>
+          <ConfirmButton className="icon-btn danger" aria-label="Supprimer la note" title="Supprimer" onConfirm={() => {
+            done.current = true;
+            ctx.act(async () => {
+              if (!note.isNew) await api('DELETE', `/notes/${id}`);
+              dropDraft(ctx.user.id, id);
+            }, onClose).catch(ctx.fail);
+          }}>
             <Trash2 size={19} />
           </ConfirmButton>
         )}

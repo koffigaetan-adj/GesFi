@@ -28,10 +28,11 @@ export default function Accounts({ ctx }) {
   const selected = wallets.find((w) => w.id === openId);
   const main = settings.display_currency;
   const visible = wallets.filter((w) => showArchived || !w.archived);
-  const { isHidden, toggle } = useHidden(ctx.user.id);
-  // Un total qui contient un compte masqué le serait aussi : sinon la somme se déduirait.
+  const { isHidden, toggle, setMany } = useHidden(ctx.user.id);
+  // Un total n'est flouté que si tous ses comptes le sont.
+  const allHidden = (list) => list.every((w) => isHidden(w.id));
   const sumOf = (list) => (
-    <Blur on={list.some((w) => isHidden(w.id))}>
+    <Blur on={allHidden(list)}>
       {format(list.filter((w) => !w.archived).reduce((s, w) => s + convert(heldBalance(w, operations), w.currency, main, settings), 0), main)}
     </Blur>
   );
@@ -107,7 +108,12 @@ export default function Accounts({ ctx }) {
           <section className="account-group" key={title}>
             <div className="group-head">
               <h2>{title}</h2>
-              <strong className="num">{sumOf(inside)}</strong>
+              <span className="group-total">
+                <strong className="num">{sumOf(inside)}</strong>
+                <button type="button" className="icon-btn" onClick={() => setMany(inside.map((w) => w.id), !allHidden(inside))} aria-label={`${allHidden(inside) ? 'Afficher' : 'Masquer'} la rubrique ${title}`} title={allHidden(inside) ? 'Tout afficher' : 'Tout masquer'}>
+                  {allHidden(inside) ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
             </div>
             <div className="accounts">
               {heads.map((head) => {

@@ -197,6 +197,7 @@ function RecurringForm({ item, ctx, onClose }) {
         label: f.label,
         freq: f.freq,
         next_due: nextDue(),
+        day_of_month: f.freq === 'month' ? Number(f.day) : f.freq === 'year' && item && f.date === item.next_due ? item.day_of_month : undefined,
       };
       return api(item ? 'PUT' : 'POST', item ? `/recurring/${item.id}` : '/recurring', payload);
     }, onClose);
