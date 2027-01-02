@@ -649,7 +649,7 @@ textarea { resize: vertical; }
 .format-panel > div { display: flex; flex: 1 1 220px; gap: 4px; }
 .format-panel button { flex: 1; display: grid; place-items: center; min-height: 40px; border-radius: 8px; color: var(--muted); }
 .format-panel button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
-.editor-lines { min-height: 45vh; padding: 12px 0; cursor: text; }
+.editor-lines { min-height: calc(100dvh - 220px); padding: 8px 0; cursor: text; }
 
 /* Note ouverte : elle occupe la page, sans le bandeau ni les alertes */
 .page:has(.note-page) > .page-head, .page:has(.note-page) > .callout { display: none; }
@@ -657,7 +657,9 @@ textarea { resize: vertical; }
 .note-bar .grow { flex: 1; }
 .note-bar .icon-btn.danger { color: var(--neg); }
 .note-bar .icon-btn[aria-pressed='true'] { background: var(--soft); }
+body:has(.note-page) { background: var(--surface); }
 .note-page input.note-title { border: 0; border-radius: 0; background: none; padding: 0; min-height: 44px; font-size: 1.5rem; font-weight: 800; margin-bottom: 6px; }
+.note-page input.note-title:focus-visible { outline: none; }
 
 .notes .note span.preview { display: flex; flex-direction: column; gap: 2px; white-space: normal; -webkit-line-clamp: none; }
 .notes .note span.preview-line { display: flex; align-items: flex-start; gap: 6px; white-space: pre-wrap; -webkit-line-clamp: none; overflow: visible; }
@@ -666,7 +668,6 @@ textarea { resize: vertical; }
 .notes .note span.preview-line.title, .notes .note span.preview-line.strong { color: var(--ink); font-weight: 750; }
 .notes .note span.preview-line.done > span { text-decoration: line-through; }
 .notes .note span.preview-line > span { color: inherit; }
-.note-page input.note-title:focus-visible { outline: none; }
 @media (max-width: 420px) { .note-bar { gap: 4px; } .note-bar .btn { padding: 0 12px; } .note-bar .icon-btn { width: 40px; } }
 
 /* Page Dettes : une ligne par dette */

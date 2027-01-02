@@ -254,6 +254,12 @@ export default function NoteEditor({ lines, onChange, autoFocus }) {
     commit(lines.map((l, n) => (n === i ? { ...l, type: l.type === 'done' ? 'todo' : 'done' } : l)));
   };
 
+  // Toucher le vide sous le texte place le curseur à la fin, comme sur une feuille.
+  const below = (ev) => {
+    const last = root.current.lastElementChild;
+    if (ev.target === root.current && getSelection().isCollapsed && ev.clientY > last.getBoundingClientRect().bottom) placeCaret(last, last.textContent.length);
+  };
+
   const apply = (type) => {
     const found = selected(root.current);
     const { from, to } = found || { from: { i: 0, at: length(lines[0]) }, to: { i: 0 } };
@@ -297,6 +303,7 @@ export default function NoteEditor({ lines, onChange, autoFocus }) {
         onInput={() => commit(drawn(root.current), null, true)}
         onKeyDown={keyDown}
         onPointerDown={press}
+        onClick={below}
         onCopy={copy}
         onCut={cut}
         onPaste={paste}

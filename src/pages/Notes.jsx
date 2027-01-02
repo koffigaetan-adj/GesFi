@@ -154,10 +154,13 @@ function NotePage({ note, ctx, onClose }) {
         <button type="button" className="btn btn-primary" onClick={back} disabled={busy}>{busy ? 'Patientez…' : 'Terminé'}</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <section className="card">
-        <input className="note-title" aria-label="Titre de la note" placeholder="Titre" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
-        <NoteEditor lines={lines} onChange={setLines} autoFocus={!note} />
-      </section>
+      <input
+        className="note-title" aria-label="Titre de la note" placeholder="Titre" value={title} maxLength={120}
+        onChange={(e) => setTitle(e.target.value)}
+        // Entrée dans le titre passe au texte.
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.querySelector('.editor-lines').focus(); } }}
+      />
+      <NoteEditor lines={lines} onChange={setLines} autoFocus={!note} />
     </div>
   );
 }
