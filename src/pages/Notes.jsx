@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { Pin, Plus } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, Circle, CircleCheck, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { ConfirmButton, Empty, Field, Form, Input, Sheet } from '../components/ui.jsx';
+import { ConfirmButton, Empty } from '../components/ui.jsx';
+import NoteEditor, { withKeys } from '../components/NoteEditor.jsx';
+import { numbers, parseNote, writeNote } from '../lib/noteLines.js';
+import { plain, toRuns } from '../lib/richText.js';
 
 const written = (stamp) => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(stamp));
 
@@ -10,7 +13,9 @@ export default function Notes({ ctx }) {
   const [dialog, setDialog] = useState(null);
   const [search, setSearch] = useState('');
   const wanted = search.trim().toLocaleLowerCase('fr');
-  const shown = notes.filter((n) => `${n.title} ${n.body}`.toLocaleLowerCase('fr').includes(wanted));
+  const shown = notes.filter((n) => `${n.title} ${plain(n.body)}`.toLocaleLowerCase('fr').includes(wanted));
+
+  if (dialog) return <NotePage note={dialog.note} ctx={ctx} onClose={() => setDialog(null)} />;
 
   return (
     <>
@@ -31,46 +36,108 @@ export default function Notes({ ctx }) {
             <li key={n.id}>
               <button type="button" className="card note" onClick={() => setDialog({ note: n })}>
                 {(n.title || n.pinned) && <strong>{n.pinned && <Pin size={15} aria-label="Épinglée" />}{n.title}</strong>}
-                {n.body && <span>{n.body}</span>}
+                {n.body && <Preview body={n.body} />}
                 <small>{written(n.updated_at)}</small>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {dialog && <NoteForm note={dialog.note} ctx={ctx} onClose={() => setDialog(null)} />}
     </>
   );
 }
 
-function NoteForm({ note, ctx, onClose }) {
+const Rich = ({ text }) => toRuns(text).map((run, i) => ['b', 'i', 'u', 's'].reduceRight((inside, Tag, n) => (run.on[n] ? <Tag>{inside}</Tag> : inside), <span key={i}>{run.text}</span>)).map((node, i) => <Fragment key={i}>{node}</Fragment>);
+
+/** Aperçu d'une note sur sa carte : les premières lignes, avec leur style. */
+function Preview({ body }) {
+  const lines = parseNote(body);
+  const order = numbers(lines);
+  return (
+    <span className="preview">
+      {lines.slice(0, 6).map((l, i) => (
+        <span key={i} className={`preview-line ${l.type}`}>
+          {l.type === 'todo' && <Circle size={15} aria-label="À faire" />}
+          {l.type === 'done' && <CircleCheck size={15} aria-label="Fait" />}
+          {l.type === 'bullet' && '• '}
+          {l.type === 'number' && `${order[i]}. `}
+          <span><Rich text={l.text} /></span>
+        </span>
+      ))}
+      {lines.length > 6 && <span className="preview-line">…</span>}
+    </span>
+  );
+}
+
+function NotePage({ note, ctx, onClose }) {
   const [title, setTitle] = useState(note?.title || '');
-  const [text, setText] = useState(note?.body || '');
+  const [lines, setLines] = useState(() => withKeys(parseNote(note?.body || '')));
   const [pinned, setPinned] = useState(note?.pinned || false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const text = writeNote(lines);
+  const changed = title !== (note?.title || '') || text !== (note?.body || '').replace(/\s+$/, '') || pinned !== (note?.pinned || false);
+  const empty = !title.trim() && !parseNote(text).some((l) => plain(l.text).trim());
+  const send = () => {
+    const payload = { title, body: text, pinned };
+    return note ? api('PUT', `/notes/${note.id}`, payload) : api('POST', '/notes', payload);
+  };
 
-  const save = () =>
-    ctx.act(() => {
-      if (!title.trim() && !text.trim()) throw new Error('La note est vide.');
-      const payload = { title, body: text, pinned };
-      return note ? api('PUT', `/notes/${note.id}`, payload) : api('POST', '/notes', payload);
-    }, onClose);
+  // Quitter la note l'enregistre, que ce soit par « Notes » ou par le menu de l'application.
+  const done = useRef(false);
+  const leave = useRef(null);
+  leave.current = () => {
+    if (done.current || !changed || empty || text.length > 10000) return;
+    send().then(ctx.reload, ctx.fail);
+  };
+  useEffect(() => () => leave.current(), []);
+  // Fermer l'onglet ou recharger : le navigateur demande confirmation.
+  useEffect(() => {
+    if (!changed) return undefined;
+    const warn = (e) => e.preventDefault();
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  }, [changed]);
 
-  // Fermer par mégarde ne doit pas faire perdre ce qui vient d'être écrit.
-  const changed = title !== (note?.title || '') || text !== (note?.body || '') || pinned !== (note?.pinned || false);
-  const close = () => (!changed || window.confirm('Fermer sans enregistrer ?')) && onClose();
+  const quit = () => {
+    done.current = true;
+    onClose();
+  };
+  const back = async () => {
+    if (busy) return;
+    if (!changed || (empty && !note)) return quit();
+    if (empty) return setError('La note est vide : écrivez quelque chose ou supprimez-la.');
+    if (text.length > 10000) return setError('La note est trop longue.');
+    setBusy(true);
+    setError('');
+    try {
+      await ctx.act(send, quit);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
 
   return (
-    <Sheet title={note ? 'Ma note' : 'Nouvelle note'} onClose={close}>
-      <Form onSubmit={save} submit="Enregistrer">
-        <Field label="Titre (facultatif)"><Input value={title} onChange={setTitle} maxLength={120} /></Field>
-        <Field label="Note"><textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={10000} rows={10} autoFocus={!note} /></Field>
-        <label className="check"><input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />Garder en haut de la liste</label>
-      </Form>
-      {note && (
-        <div className="danger-row">
-          <ConfirmButton onConfirm={() => ctx.act(() => api('DELETE', `/notes/${note.id}`), onClose).catch(ctx.fail)}>Supprimer la note</ConfirmButton>
-        </div>
-      )}
-    </Sheet>
+    <div className="note-page">
+      <div className="note-bar">
+        <button type="button" className="btn btn-quiet" onClick={back} disabled={busy} aria-label="Retour aux notes"><ChevronLeft size={18} />Notes</button>
+        <span className="grow" />
+        <button type="button" className="icon-btn" onClick={() => setPinned(!pinned)} aria-pressed={pinned} aria-label="Garder en haut de la liste" title={pinned ? 'Ne plus épingler' : 'Épingler en haut'}>
+          {pinned ? <PinOff size={19} /> : <Pin size={19} />}
+        </button>
+        {note && (
+          <ConfirmButton className="icon-btn danger" aria-label="Supprimer la note" title="Supprimer" onConfirm={() => { done.current = true; ctx.act(() => api('DELETE', `/notes/${note.id}`), onClose).catch(ctx.fail); }}>
+            <Trash2 size={19} />
+          </ConfirmButton>
+        )}
+        <button type="button" className="btn btn-primary" onClick={back} disabled={busy}>{busy ? 'Patientez…' : 'Terminé'}</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <section className="card">
+        <input className="note-title" aria-label="Titre de la note" placeholder="Titre" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+        <NoteEditor lines={lines} onChange={setLines} autoFocus={!note} />
+      </section>
+    </div>
   );
 }
