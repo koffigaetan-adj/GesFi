@@ -597,7 +597,6 @@ textarea { resize: vertical; }
 :root { --due: #b45309; }
 :root[data-theme='dark'] { --due: #ffb454; }
 .due, .list .num.due { color: var(--due); font-weight: 800; }
-.total-due { font-size: 1.15rem; }
 .list li.inst .num.due { font-size: 1.05rem; }
 
 /* Prévu : montants alignés à droite */
@@ -633,8 +632,7 @@ textarea { resize: vertical; }
 .list li.account:not(.inst) > button:first-child { flex: 1; min-width: 0; width: auto; }
 .list li.account:not(.inst) > button.eye { flex: none; width: 36px; justify-content: center; padding: 0; gap: 0; color: var(--muted); }
 
-/* Dettes : le montant en grand, une échéance se touche pour la modifier */
-.debt-amount { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; margin-top: 6px; }
+/* Dettes : une échéance se touche pour la modifier */
 .inst-edit { padding: 0; text-align: left; align-items: flex-start; }
 .inst-edit:disabled { cursor: default; color: inherit; }
 
@@ -679,3 +677,25 @@ textarea { resize: vertical; }
 .notes .note span.preview-line > span { color: inherit; }
 .note-page input.note-title:focus-visible { outline: none; }
 @media (max-width: 420px) { .note-bar { gap: 4px; } .note-bar .btn { padding: 0 12px; } .note-bar .icon-btn { width: 40px; } }
+
+/* Page Dettes : une ligne par dette */
+.debt-total { margin-top: 14px; text-align: center; }
+.debt-total p.num { font-size: 2.3rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.25; }
+.debts { list-style: none; }
+.debt + .debt { border-top: 1px solid var(--line); }
+.debt-line { display: flex; align-items: center; gap: 10px; }
+.debt-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 14px 0; text-align: left; }
+.debt-head > svg { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform .15s; }
+.debt-head[aria-expanded='true'] > svg { transform: none; }
+.debt-head progress { max-width: 180px; margin: 6px 0 0; }
+.debt-head .debt-left { font-size: 1.05rem; font-weight: 800; }
+.debt-line > .btn { min-height: 38px; padding: 0 12px; flex: none; }
+.debt-detail { padding: 0 0 12px 28px; }
+.debt-actions { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
+.debt-actions .link { display: inline-flex; align-items: center; gap: 5px; font-size: .88rem; }
+.debt-actions .link.danger { color: var(--neg); margin-left: auto; }
+@media (max-width: 380px) {
+  .debt-line { flex-wrap: wrap; row-gap: 0; }
+  .debt-head { flex-basis: 100%; padding-bottom: 8px; }
+  .debt-line > .btn { margin: 0 0 12px auto; }
+}
