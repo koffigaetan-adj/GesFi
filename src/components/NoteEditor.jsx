@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bold, Circle, CircleCheck, Heading1, Heading2, Italic, List, ListOrdered, ListTodo, Strikethrough, Type, Underline } from 'lucide-react';
-import { numbers, parseLine } from '../lib/noteLines.js';
+import { asText, numbers, parseLine } from '../lib/noteLines.js';
 import { STYLES, fill, join, placeCaret, plain, read, selectionIn, splitAt } from '../lib/richText.js';
 
 const BLOCKS = [
@@ -26,6 +26,22 @@ export default function NoteEditor({ lines, onChange, autoFocus }) {
   const [marks, setMarks] = useState([]); // styles actifs sous le curseur
   const [open, setOpen] = useState(false); // panneau de mise en forme
   const order = numbers(lines);
+  // Chaque ligne est un champ à part : « tout sélectionner » est donc géré ici.
+  const [all, setAll] = useState(false);
+
+  /** Remplace toute la note par un texte (vide pour tout effacer). */
+  const replaceAll = (text) => {
+    const made = withKeys(text.split('\n').map(parseLine));
+    setAll(false);
+    onChange(made);
+    setCaret({ key: made.at(-1).key, at: plain(made.at(-1).text).length });
+  };
+  const copy = (e) => {
+    if (!all) return false;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', asText(lines));
+    return true;
+  };
 
   // La page ne suit l'état que si elle diffère : réécrire pendant la frappe déplacerait le curseur.
   useLayoutEffect(() => {
@@ -106,10 +122,27 @@ export default function NoteEditor({ lines, onChange, autoFocus }) {
 
   const paste = (index, e) => {
     e.preventDefault();
-    breakLine(index, plain(e.clipboardData.getData('text/plain')).replace(/\r/g, '').split('\n'));
+    const text = plain(e.clipboardData.getData('text/plain')).replace(/\r/g, '');
+    if (all) return replaceAll(text);
+    breakLine(index, text.split('\n'));
   };
 
   const keyDown = (index, e) => {
+    const command = e.ctrlKey || e.metaKey;
+    if (command && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      getSelection().selectAllChildren(e.currentTarget);
+      return setAll(true);
+    }
+    if (all) {
+      // Copier, couper, coller : les événements du presse-papiers s'en chargent.
+      if (command || ['Control', 'Meta', 'Shift', 'Alt'].includes(e.key)) return;
+      if (['Backspace', 'Delete', 'Enter'].includes(e.key) || e.key.length === 1) {
+        e.preventDefault();
+        return replaceAll(e.key.length === 1 ? e.key : '');
+      }
+      return setAll(false);
+    }
     if (e.key !== 'Backspace') return;
     const [from, to] = selectionIn(e.currentTarget);
     if (from !== 0 || to !== 0) return;
@@ -158,7 +191,13 @@ export default function NoteEditor({ lines, onChange, autoFocus }) {
           </div>
         )}
       </div>
-      <div className="editor-lines" ref={box}>
+      <div
+        className={`editor-lines ${all ? 'all' : ''}`}
+        ref={box}
+        onPointerDown={() => setAll(false)}
+        onCopy={copy}
+        onCut={(e) => copy(e) && replaceAll('')}
+      >
         {lines.map((line, index) => (
           <div className={`editor-line ${line.type}`} key={line.key}>
             {CHECK.includes(line.type) && (

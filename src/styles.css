@@ -699,3 +699,4 @@ textarea { resize: vertical; }
   .debt-head { flex-basis: 100%; padding-bottom: 8px; }
   .debt-line > .btn { margin: 0 0 12px auto; }
 }
+.editor-lines.all .line { background: color-mix(in srgb, #4a90e2 28%, transparent); }

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Circle, CircleCheck, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Circle, CircleCheck, Copy, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { ConfirmButton, Empty } from '../components/ui.jsx';
 import NoteEditor, { withKeys } from '../components/NoteEditor.jsx';
-import { numbers, parseNote, writeNote } from '../lib/noteLines.js';
+import { asText, numbers, parseNote, writeNote } from '../lib/noteLines.js';
 import { plain, toRuns } from '../lib/richText.js';
 
 const written = (stamp) => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(stamp));
@@ -99,6 +99,11 @@ function NotePage({ note, ctx, onClose }) {
     return () => removeEventListener('beforeunload', warn);
   }, [changed]);
 
+  const copyAll = () =>
+    navigator.clipboard
+      .writeText([title, asText(lines)].filter(Boolean).join('\n'))
+      .then(() => ctx.notify('Note copiée'), () => ctx.notify('Copie impossible sur cet appareil'));
+
   const quit = () => {
     done.current = true;
     onClose();
@@ -123,6 +128,7 @@ function NotePage({ note, ctx, onClose }) {
       <div className="note-bar">
         <button type="button" className="btn btn-quiet" onClick={back} disabled={busy} aria-label="Retour aux notes"><ChevronLeft size={18} />Notes</button>
         <span className="grow" />
+        <button type="button" className="icon-btn" onClick={copyAll} aria-label="Copier toute la note" title="Copier toute la note"><Copy size={19} /></button>
         <button type="button" className="icon-btn" onClick={() => setPinned(!pinned)} aria-pressed={pinned} aria-label="Garder en haut de la liste" title={pinned ? 'Ne plus épingler' : 'Épingler en haut'}>
           {pinned ? <PinOff size={19} /> : <Pin size={19} />}
         </button>
